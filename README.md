@@ -14,7 +14,8 @@ than a router that sees only the query.
 | `feedback_value/runtime/` | Runs agents and candidates against benchmarks, with a token ledger |
 | `feedback_value/analysis/` | Offline analysis: outcome table, features, policies, matched budget, CV, bootstrap, decision rule |
 | `feedback_value/h1/` | `run.py` runs H1; `analyze.py` analyses it |
-| `configs/` | One YAML per run |
+| `scripts/` | Smoke test, pilot report, MuSiQue check and download, the GPU-box script |
+| `configs/` | One YAML per run (`h1_*`, `pilot_*`, `smoke_*`) |
 | `docs/PLAN.md` | Plan for the whole paper (H1 to H4), milestones and done-criteria |
 | `tests/` | Offline tests (fake LLM, synthetic runs with known answers) |
 
@@ -38,5 +39,29 @@ than a router that sees only the query.
 The positive control has its own config, `configs/h1_workbench_control.yaml` (100 queries, a
 recoverable error injected into step 1 for half of them, separate output files). Analyse one benchmark at a time; budgets are matched within a benchmark only. Options: `--learner logistic|gbdt`, `--embedder hashing|sentence`
 (the latter needs `uv sync --group embed`), `--boot`, `--seed`.
+
+## Data
+
+See [docs/data.md](docs/data.md) for sources and pinned versions.
+
+    git clone https://github.com/olly-styles/WorkBench data/workbench && uv sync --group workbench
+    uv run --group data python scripts/download_musique.py
+    uv run python scripts/musique_check.py            # schema, BM25 recall@3, hash and cache checks
+    FV_WORKBENCH=data/workbench uv run --group workbench pytest tests/test_workbench_real.py
+
+## Smoke test and M0 pilot (needs a model endpoint)
+
+    bash scripts/serve_and_smoke.sh smoke 10   # on the GPU box: serve vLLM, smoke test both benchmarks, tar results/
+    bash scripts/serve_and_smoke.sh pilot      # M0 pilot on both benchmarks + pilot report
+    bash scripts/serve_and_smoke.sh control    # fault-injection positive control + its analysis
+    uv run python scripts/smoke.py --config configs/smoke_workbench.yaml -n 10    # if a server is already up
+
+    uv run python -m feedback_value.h1.run --config configs/pilot_workbench.yaml
+    uv run python -m feedback_value.h1.run --config configs/pilot_musique.yaml
+    uv run python scripts/pilot_report.py --step1 results/pilot/workbench.step1.jsonl \
+        --episodes results/pilot/workbench.episodes.jsonl --out results/pilot/workbench.report.json
+
+The report gives single-agent accuracy against the 40-60% band, tokens per arm, a suggested `max_tokens`
+guard, truncation, and sigma-hat with the implied N.
 
 H2 to H4 are planned, not implemented; see [docs/PLAN.md](docs/PLAN.md).

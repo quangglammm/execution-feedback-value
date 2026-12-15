@@ -90,6 +90,8 @@ numbers, not measured.
 | Runs | None for the tests. H3 boundary cells (MATH-500, 150 x R = 3; Qwen4-35B-A3B on four benchmarks, 150 x R = 3) and PlanCraft (150 x R = 3) are M6. |
 | Done when | Tests run in the fixed order H1, H2, H3, and a test that H2 is skipped when H1 is not supported. Verified on synthetic data with known answers (a world where the K = 2 gate captures all the value, one where it cannot). |
 
+**H3 soft telemetry (logged at step 1, schema 2).** The uncertainty-only selector uses `logprob_mean` and `entropy_mean` (over the generated tokens of the step-1 call), `verbalized_confidence`, `hedge_rate` (fixed lexicon in `runtime/telemetry.py`) and `entity_in_context` (the agent's hop-1 entity appears verbatim in the step-1 observation; on MuSiQue the first retrieval hop). All are computed from step 1 only. Verbalized confidence and the hop-1 entity come from one *probe* call on a copy of the step-1 chat, after step 1; the probe is never part of s1, so branched continuations are unchanged. Switch: `telemetry.probe` in the config (default true). **Cost rule:** probe tokens are stored as `probe_tokens` on the Step1Record and are not in any episode's tokens. Any policy that uses probe-derived features (`verbalized_confidence`, `hop1_entity`, `entity_in_context`) must be charged `probe_tokens` when budgets are matched; a policy using only logprobs and hedging pays nothing extra. Missing values enter `uncertainty_features` as 0 plus a missing indicator (stateless, so fold-safe).
+
 ### M5. H4 matched-compute audit
 
 | | |
