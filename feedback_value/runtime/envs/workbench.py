@@ -27,7 +27,14 @@ from typing import Any
 
 from feedback_value.runtime.envs.base import Benchmark, Env, Query, ToolOutcome
 
-ERROR_PATTERN = re.compile(r"not (found|provided)|invalid|error|failed", re.IGNORECASE)
+# Checked against every message string in WorkBench's tools (commit 49c7dfd): "Event not found.",
+# "Status not valid. Please choose from: ...", "Missing task details.", "No search parameters provided."
+ERROR_PATTERN = re.compile(
+    r"not (found|provided|valid)|invalid|error|failed|missing"
+    r"|must be one of|please provide|no search parameters",
+    re.IGNORECASE,
+)
+MESSAGE_MAX_CHARS = 300  # the longest tool error is ~150 chars (it lists the valid choices)
 EMPTY_PATTERN = re.compile(r"^\s*(\[\]|\{\}|none|no\b.*\b(found|match|results?)\b.*)\s*$", re.IGNORECASE)
 FALLBACK_PREAMBLE = (
     "Today's date is Thursday, 2023-11-30 and the current time is 00:00:00. "
@@ -37,8 +44,11 @@ FALLBACK_PREAMBLE = (
 
 
 def looks_like_error(text: str) -> bool:
-    """WorkBench tools report failure as a short sentence; long results are data."""
-    return len(text) <= 120 and bool(ERROR_PATTERN.search(text))
+    """WorkBench tools report failure as a short plain sentence. Data is JSON (starts with [ or {),
+    so it is never an error, however many times it says "error"; long text is data too."""
+    if text.lstrip().startswith(("[", "{")):
+        return False
+    return len(text) <= MESSAGE_MAX_CHARS and bool(ERROR_PATTERN.search(text))
 
 
 def looks_empty(text: str) -> bool:
