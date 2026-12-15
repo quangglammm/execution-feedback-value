@@ -1,8 +1,9 @@
 """MuSiQue with a CLOSED POOL retriever.
 
-The search tool only searches the question's own 20 paragraphs (the supporting ones plus
-MuSiQue's distractors), with a hand-written BM25. There is no model and no randomness in
-retrieval, so any difference between two arms comes from the agents, not from the retriever:
+The search tool only searches the question's own paragraph pool (the supporting ones plus
+MuSiQue's distractors; 20 paragraphs for all but 16 dev questions), with a hand-written BM25.
+There is no model and no randomness in retrieval, so any difference between two arms comes from
+the agents, not from the retriever:
 
   * the index is built once per question and never changes; `index_hash` fingerprints all of it
     (pools, tokenizer, parameters) so the hash can go in the pre-registration;

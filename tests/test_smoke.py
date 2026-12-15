@@ -1,0 +1,105 @@
+"""scripts/smoke.py end to end with an injected FakeLLM: all checks pass on a healthy run, and each
+kind of breakage is caught."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+
+from feedback_value import records
+from feedback_value.runtime.llm import FakeLLM, FakeReply
+from scripts import smoke
+from tests.fakes import fake_benchmark, fake_llm
+from tests.test_musique_check import ROW_A, ROW_B
+
+CFG = {
+    "benchmark": "fake",
+    "model": {"name": "fake", "concurrency": 16},
+    "candidate_params": {"sc_m": 2},
+    "max_turns": 6,
+    "max_tool_chars": 2000,
+}
+
+
+def run(tmp_path, capsys, llm, cfg=CFG, n=2, benchmark=None):
+    ok = smoke.run_smoke(cfg, n, llm, tmp_path, benchmark or fake_benchmark(n))
+    return ok, capsys.readouterr().out
+
+
+def test_a_healthy_run_passes_every_check(tmp_path, capsys):
+    ok, out = run(tmp_path, capsys, fake_llm())
+    assert ok, out
+    assert out.count("PASS  ") == 8 and "FAIL" not in out  # no MuSiQue cache check on this benchmark
+    episodes = list(records.read_episodes(tmp_path / "fake.episodes.jsonl"))
+    assert len(episodes) == 2 * len(records.CANDIDATES) and {e.arm for e in episodes} == {"branch"}
+    assert {e.seed for e in episodes} == {0}  # R = 1
+
+
+def test_truncated_calls_fail_the_run(tmp_path, capsys):
+    def script(messages, tools, seed):
+        return FakeReply("cut", finish_reason="length")
+
+    ok, out = run(tmp_path, capsys, FakeLLM(script))
+    assert not ok and "FAIL  truncated-call rate" in out
+
+
+def test_a_model_error_is_reported(tmp_path, capsys):
+    base = fake_llm()
+
+    def script(messages, tools, seed):
+        if "verifier" in messages[0]["content"].lower():
+            raise RuntimeError("server fell over")
+        return base.script(messages, tools, seed)
+
+    ok, out = run(tmp_path, capsys, FakeLLM(script))
+    assert not ok and "FAIL  no exceptions logged" in out and "server fell over" in out
+
+
+def test_ledger_check_catches_a_miscount(tmp_path, capsys):
+    llm = smoke.UsageTap(fake_llm())
+    smoke.run_smoke(CFG, 1, llm, tmp_path, fake_benchmark(1))
+    capsys.readouterr()
+    step1s = list(records.read_step1(tmp_path / "fake.step1.jsonl"))
+    episodes = list(records.read_episodes(tmp_path / "fake.episodes.jsonl"))
+    assert (
+        smoke.check_ledger_matches_server(step1s, episodes, smoke.UsageTap(fake_llm())) is False
+    )  # empty tap
+    episodes[0] = replace(episodes[0], tokens=episodes[0].tokens + records.Tokens(input=1))
+    assert smoke.check_branched_include_step1(step1s, episodes)  # still fine
+    tap = llm  # the tap that saw the real run
+    assert smoke.check_ledger_matches_server(step1s, episodes, tap) is False
+    capsys.readouterr()
+
+
+def musique_cfg(tmp_path):
+    path = tmp_path / "dev.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in [ROW_A, ROW_B]) + "\n")
+    return {**CFG, "benchmark": "musique", "data_path": str(path), "query_seed": 0, "limit": 2}
+
+
+def musique_llm():
+    """Search once with the question, then answer; helpers answer in prose."""
+
+    def script(messages, tools, seed):
+        system = messages[0]["content"].lower()
+        if any(
+            f"you are a {r}" in system
+            for r in ("planner", "verifier", "critic", "manager", "specialist", "debater")
+        ):
+            return "VERDICT: PASS" if "verifier" in system else "Search for the author, then the birthplace."
+        if messages[-1]["role"] == "tool":
+            return "The answer is x."
+        if any(m["role"] == "tool" for m in messages):
+            return "The answer is x."
+        return FakeReply(tool_calls=[("search", json.dumps({"query": "author of Zebra Book"}))])
+
+    return FakeLLM(script)
+
+
+def test_musique_run_also_checks_the_retrieval_cache(tmp_path, capsys):
+    ok, out = (
+        smoke.run_smoke(musique_cfg(tmp_path), 2, musique_llm(), tmp_path / "out"),
+        capsys.readouterr().out,
+    )
+    assert ok, out
+    assert "PASS  MuSiQue retrieval cache replays identical results" in out and out.count("PASS  ") == 9
