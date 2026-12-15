@@ -1,0 +1,47 @@
+# H1 positive control on WorkBench: a recoverable error is injected into step 1 for half of 100 queries.
+# Run: python -m feedback_value.h1.run --config configs/h1_workbench_control.yaml
+benchmark: workbench
+data_path: data/workbench/data/processed/tasks_and_outcomes   # <WorkBench checkout>/data/processed/tasks_and_outcomes
+query_ids_file: null   # optional JSON list of query ids (frozen eval split); otherwise a seeded shuffle
+query_seed: 0
+limit: 100
+
+model:
+  name: Qwen/Qwen3.5-9B          # FP8 weights, served by vLLM (OpenAI-compatible endpoint)
+  base_url: http://localhost:8000/v1
+  temperature: 0.7
+  top_p: 1.0
+  thinking: false                # thinking off; turn on only for an explicit thinking ablation
+  # max_tokens is ONLY a runaway guard, not a cost knob. 2048 is a placeholder: set it from the
+  # pilot's output lengths so that fewer than 0.5% of calls per arm are truncated.
+  max_tokens: 2048
+  logprobs: 5                    # top-5 alternatives per token, for the H3 uncertainty features
+  concurrency: 64                # requests in flight; also sets how many queries are open at once
+
+seeds: 4              # R: continuation seeds per candidate in the branched arm
+step1_seeds: 1        # step-1 runs per query
+native_seeds: 2       # R for the native arm
+arms: [branch]        # the control only needs the branched arm
+candidates: [alone, sc, planner_executor, verifier, critic, two_level, debate, random_dag]
+candidate_params:     # frozen on dev
+  sc_m: 3
+  verifier_loops: 2
+  debate_rounds: 2
+  max_subtasks: 3
+  dag_nodes: 4
+  dag_edges: 2
+  dag_seed: 0
+max_turns: 12         # tool-use turns per agent run
+max_tool_chars: 2000  # tool output is cut here (runaway guard)
+
+# Positive control: of the first n_queries queries, a random `fraction` get a recoverable error
+# injected into step 1 (records carry fault_injected=true). For the real control, run this on its
+# own copy of the config with its own output paths, so the main run stays free of injected faults.
+fault_injection:
+  n_queries: 100
+  fraction: 0.5
+
+output:
+  step1: results/h1/workbench_control.step1.jsonl
+  episodes: results/h1/workbench_control.episodes.jsonl
+  retrieval_cache: null   # MuSiQue only

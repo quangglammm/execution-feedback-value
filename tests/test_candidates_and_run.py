@@ -1,0 +1,107 @@
+"""All eight candidates end to end on the fake world, and the resumable runner."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from feedback_value import records
+from feedback_value.h1.run import run_h1
+from feedback_value.records import CANDIDATES
+from feedback_value.runtime.agent import new_state, run_step1
+from feedback_value.runtime.continuations import Params, run_episode
+from feedback_value.runtime.envs.base import Query
+from tests.fakes import FakeEnv, fake_benchmark, fake_llm
+
+QUERY = Query("q0", "Write done=yes.", "yes")
+
+
+@pytest.mark.parametrize("candidate", CANDIDATES)
+def test_candidate_runs_from_the_shared_step1(candidate):
+    llm = fake_llm()
+    step1, s1 = asyncio.run(run_step1(QUERY, FakeEnv(), llm, 0, benchmark="fake", max_tool_chars=2000))
+    ep = asyncio.run(run_episode(candidate, s1, llm, 1, Params(), query=QUERY, benchmark="fake", step1=step1))
+    assert ep.correct and ep.candidate == candidate and ep.arm == "branch"
+    assert ep.tokens.total > step1.tokens.total and ep.n_calls >= 2
+    assert ep.extra == {"n_forks": 3 if candidate == "sc" else 1}
+
+
+@pytest.mark.parametrize("candidate", CANDIDATES)
+def test_candidate_runs_from_scratch(candidate):
+    ep = asyncio.run(
+        run_episode(
+            candidate,
+            new_state(QUERY, FakeEnv()),
+            fake_llm(),
+            0,
+            Params(),
+            query=QUERY,
+            benchmark="fake",
+            step1=None,
+        )
+    )
+    assert ep.correct and ep.arm == "native" and ep.tokens.total > 0
+
+
+def test_a_finished_step1_makes_alone_free():
+    llm = fake_llm()
+    llm.script = lambda m, t, s: "No tool needed."
+    step1, s1 = asyncio.run(run_step1(QUERY, FakeEnv(), llm, 0, benchmark="fake", max_tool_chars=2000))
+    ep = asyncio.run(run_episode("alone", s1, llm, 0, Params(), query=QUERY, benchmark="fake", step1=step1))
+    assert ep.tokens == step1.tokens and ep.n_calls == 1
+
+
+def config(tmp_path, **overrides):
+    cfg = {
+        "benchmark": "fake",
+        "model": {"concurrency": 16},
+        "seeds": 2,
+        "step1_seeds": 1,
+        "native_seeds": 1,
+        "arms": ["branch", "native"],
+        "candidates": ["alone", "planner_executor"],
+        "fault_injection": {"n_queries": 0},
+        "output": {"step1": str(tmp_path / "s1.jsonl"), "episodes": str(tmp_path / "ep.jsonl")},
+    }
+    return cfg | overrides
+
+
+def test_run_writes_every_cell_and_resume_skips_done_work(tmp_path):
+    cfg, bench, llm = config(tmp_path), fake_benchmark(2), fake_llm()
+    asyncio.run(run_h1(cfg, bench, llm))
+
+    episodes = list(records.read_episodes(cfg["output"]["episodes"]))
+    assert len(episodes) == 2 * (
+        2 * 2 + 2 * 1
+    )  # per query: branch 2 cands x 2 seeds + native 2 cands x 1 seed
+    assert len(list(records.read_step1(cfg["output"]["step1"]))) == 2
+
+    calls_after_full_run = len(llm.calls)
+    asyncio.run(run_h1(cfg, bench, llm))  # nothing left to do
+    assert len(llm.calls) == calls_after_full_run
+
+    # drop one branched episode (as if the run died) and resume: only that one is redone
+    path = tmp_path / "ep.jsonl"
+    lines = path.read_text().splitlines()
+    dropped = next(
+        i for i, line in enumerate(lines) if '"arm": "branch"' in line and '"candidate": "alone"' in line
+    )
+    path.write_text("\n".join(line for i, line in enumerate(lines) if i != dropped) + "\n")
+    asyncio.run(run_h1(cfg, bench, llm))
+    assert len(list(records.read_episodes(path))) == len(episodes)
+    assert len(list(records.read_step1(cfg["output"]["step1"]))) == 2  # step 1 was rebuilt, not rerun
+    redone_calls = len(llm.calls) - calls_after_full_run
+    assert 0 < redone_calls < 4  # alone from a finished-or-not s1: a handful of calls, not a whole query
+
+
+def test_fault_injection_in_a_run(tmp_path):
+    cfg = config(
+        tmp_path, arms=["branch"], candidates=["alone"], fault_injection={"n_queries": 2, "fraction": 0.5}
+    )
+    asyncio.run(run_h1(cfg, fake_benchmark(2), fake_llm()))
+    step1 = list(records.read_step1(cfg["output"]["step1"]))
+    assert sorted(r.fault_injected for r in step1) == [False, True]
+    episodes = {e.query_id: e for e in records.read_episodes(cfg["output"]["episodes"]) if e.seed == 0}
+    for r in step1:
+        assert episodes[r.query_id].fault_injected == r.fault_injected
