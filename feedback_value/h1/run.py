@@ -170,6 +170,7 @@ async def run_branch_group(run: Run, query: Query, step1_seed: int) -> None:
                 benchmark=run.benchmark.name,
                 max_tool_chars=max_chars,
                 inject_fault=query.id in run.fault_ids,
+                probe=run.cfg.get("telemetry", {}).get("probe", True),
             )
             records.append(run.step1_path, step1)
     except Exception as e:
