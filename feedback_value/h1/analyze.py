@@ -1,0 +1,197 @@
+"""H1 analysis: does looking at step 1 beat routing from the query, at matched tokens?
+
+    python -m feedback_value.h1.analyze \
+        --step1 results/workbench/step1.jsonl --episodes results/workbench/episodes.jsonl \
+        [--control-step1 ... --control-episodes ...] --out results/h1_workbench.json
+
+The steps below follow the order in which one would reason about the question.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from functools import partial
+from pathlib import Path
+
+from feedback_value.analysis.decision import decide
+from feedback_value.analysis.features import get_embedder, query_features, step1_features
+from feedback_value.analysis.info_value import (
+    InfoValue,
+    Settings,
+    measure_closed_loop_gap,
+    measure_info_value,
+)
+from feedback_value.analysis.outcomes import (
+    best_fixed_arm,
+    build_outcomes,
+    fixed_arm_table,
+    oracle,
+    single_benchmark,
+)
+from feedback_value.records import read_episodes, read_step1
+
+
+def load(step1_paths, episode_paths, benchmark=None):
+    """Read records, drop fault-injected ones from the main analysis, keep one benchmark."""
+    step1 = [r for p in step1_paths for r in read_step1(p)]
+    episodes = [e for p in episode_paths for e in read_episodes(p)]
+    n_injected = sum(r.fault_injected for r in step1)
+    step1 = [r for r in step1 if not r.fault_injected]
+    episodes = [e for e in episodes if not e.fault_injected]
+    name, step1, episodes = single_benchmark(step1, episodes, benchmark)
+    return name, step1, episodes, n_injected
+
+
+def summarize_policy(info: InfoValue, which: str) -> dict:
+    run = info.open_loop if which == "ol" else info.closed_loop
+    acc = info.acc_ol if which == "ol" else info.acc_cl
+    cost = info.cost_ol if which == "ol" else info.cost_cl
+    return {
+        "acc": float(acc.mean()),
+        "spend": float(cost.mean()),
+        "lam_per_fold": run.lam,
+        "fallback_per_fold": run.used_fallback,
+    }
+
+
+def run_pipeline(step1, episodes, s: Settings, embedder: str, benchmark: str) -> dict:
+    """Outcome table -> features -> policies -> matched budget -> CV evaluation."""
+    branch = build_outcomes(step1, episodes, arm="branch")
+    embed = get_embedder(embedder)
+    ol_features = partial(query_features, embed=embed)
+    cl_features = partial(step1_features, embed=embed)
+
+    info = measure_info_value(branch, ol_features, cl_features, s)
+    table = fixed_arm_table(branch)
+
+    result = {
+        "benchmark": benchmark,
+        "candidates": list(branch.candidates),
+        "n_queries": int(len(info.query_ids)),
+        "n_instances": len(branch),
+        "n_incomplete_instances_dropped": branch.n_incomplete,
+        "settings": vars(s) | {"embedder": embedder},
+        "fixed_arms": table,
+        "best_fixed_arm": best_fixed_arm(table),
+        "oracle": oracle(branch),
+        "pi_ol": summarize_policy(info, "ol"),
+        "pi_cl": summarize_policy(info, "cl"),
+        "budget_B_star_per_fold": {str(k): v for k, v in info.budgets.items()},
+        "delta_info": info.delta,
+        "one_way_ok": info.one_way_ok,
+    }
+
+    native = build_outcomes(step1, episodes, arm="native", candidates=branch.candidates)
+    if len(native) == 0:
+        result["delta_cl"] = {"skipped": "no native-arm episodes"}
+    else:
+        result["delta_cl"] = measure_closed_loop_gap(info, branch, native, ol_features, s)
+    return result
+
+
+def run_control(step1_paths, episode_paths, s: Settings, embedder: str) -> dict:
+    """Positive control: same pipeline on the fault-injection queries. Pass = lower bound > 0."""
+    step1 = [r for p in step1_paths for r in read_step1(p)]
+    episodes = [e for p in episode_paths for e in read_episodes(p)]
+    name, step1, episodes = single_benchmark(step1, episodes)
+    branch = build_outcomes(step1, episodes, arm="branch")
+    embed = get_embedder(embedder)
+    info = measure_info_value(
+        branch, partial(query_features, embed=embed), partial(step1_features, embed=embed), s
+    )
+    return {
+        "benchmark": name,
+        "n_queries": int(len(info.query_ids)),
+        "delta_info": info.delta,
+        "one_way_ok": info.one_way_ok,
+        "passed": bool(info.delta["lower95_one_sided"] > 0),
+    }
+
+
+def analyze(args) -> dict:
+    s = Settings(args.learner, args.folds, args.inner_folds, args.boot, args.seed)
+    name, step1, episodes, n_injected = load(args.step1, args.episodes, args.benchmark)
+    result = run_pipeline(step1, episodes, s, args.embedder, name)
+    result["n_fault_injected_records_ignored"] = n_injected
+
+    control = None
+    if args.control_step1 and args.control_episodes:
+        control = run_control(args.control_step1, args.control_episodes, s, args.embedder)
+    result["positive_control"] = control
+    result["decision"] = decide(
+        result["delta_info"], result["one_way_ok"], None if control is None else control["passed"]
+    )
+    return result
+
+
+def pts(x: float) -> str:
+    return f"{100 * x:+.1f}"
+
+
+def format_report(r: dict) -> str:
+    d, dec = r["delta_info"], r["decision"]
+    lines = [
+        f"H1 on {r['benchmark']}: {r['n_queries']} queries, {r['n_instances']} instances, "
+        f"candidates {', '.join(r['candidates'])}",
+        "",
+        f"{'policy':<18}{'acc':>8}{'tokens':>10}",
+    ]
+    for name, row in r["fixed_arms"].items():
+        lines.append(f"  fixed {name:<12}{row['acc']:>8.3f}{row['cost']:>10.0f}")
+    lines += [
+        f"  oracle{'':<11}{r['oracle']['acc']:>8.3f}{r['oracle']['cost']:>10.0f}",
+        f"  pi_OL{'':<12}{r['pi_ol']['acc']:>8.3f}{r['pi_ol']['spend']:>10.0f}",
+        f"  pi_CL{'':<12}{r['pi_cl']['acc']:>8.3f}{r['pi_cl']['spend']:>10.0f}",
+        "",
+        f"best fixed arm: {r['best_fixed_arm']}",
+        f"Delta_info = {pts(d['point'])} points   one-sided 95% lower bound {pts(d['lower95_one_sided'])}"
+        f"   90% CI [{pts(d['ci90'][0])}, {pts(d['ci90'][1])}]",
+        f"one-way rule (pi_OL spent >= pi_CL): {r['one_way_ok']}",
+    ]
+    cl = r["delta_cl"]
+    if "skipped" in cl:
+        lines.append(f"Delta_CL skipped: {cl['skipped']}")
+    else:
+        lines.append(
+            f"Delta_CL = {pts(cl['point'])} points   lower bound {pts(cl['lower95_one_sided'])}"
+            f"   native router spent {cl['spend_native_router']:.0f} vs pi_CL {cl['spend_cl']:.0f}"
+        )
+    pc = r["positive_control"]
+    if pc is None:
+        lines.append("positive control: not run (a null cannot be called a bound)")
+    else:
+        lines.append(
+            f"positive control: Delta_info {pts(pc['delta_info']['point'])} points, lower bound "
+            f"{pts(pc['delta_info']['lower95_one_sided'])}, passed={pc['passed']}"
+        )
+    lines += ["", f"verdict: {dec['verdict']}  (practically meaningful: {dec['practically_meaningful']})"]
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--step1", nargs="+", required=True, help="Step1Record JSONL file(s)")
+    ap.add_argument("--episodes", nargs="+", required=True, help="EpisodeRecord JSONL file(s)")
+    ap.add_argument("--control-step1", nargs="+", help="positive-control Step1Record file(s)")
+    ap.add_argument("--control-episodes", nargs="+", help="positive-control EpisodeRecord file(s)")
+    ap.add_argument("--benchmark", help="needed only if the files hold several benchmarks")
+    ap.add_argument("--learner", choices=["logistic", "gbdt"], default="logistic")
+    ap.add_argument("--embedder", choices=["hashing", "sentence"], default="hashing")
+    ap.add_argument("--folds", type=int, default=5)
+    ap.add_argument("--inner-folds", type=int, default=3)
+    ap.add_argument("--boot", type=int, default=2000)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--out", default="results/h1_workbench.json")
+    args = ap.parse_args(argv)
+
+    result = analyze(args)
+    print(format_report(result))
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(result, indent=2))
+    print(f"\nwrote {out}")
+
+
+if __name__ == "__main__":
+    main()

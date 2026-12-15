@@ -1,0 +1,108 @@
+"""Step 2 of the analysis: what a policy gets to look at.
+
+A feature function maps a list of Step1Records to a matrix with one row per record.
+Policies take any such function, so H2 and H3 can swap in other feature sets
+(for example without the observation) without touching the policy code.
+
+The default embedder is a hashing vectorizer: it has no vocabulary to fit, so it cannot
+leak information from test folds, and it needs no download. Sentence embeddings are
+optional (`uv sync --group embed`); they are also fit-free, so the same holds.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from functools import lru_cache
+
+import numpy as np
+from sklearn.feature_extraction.text import HashingVectorizer
+
+from feedback_value.records import Step1Record
+
+Embedder = Callable[[list[str]], np.ndarray]
+FeatureSet = Callable[[Sequence[Step1Record]], np.ndarray]
+
+FLAGS = ("tool_error", "state_changed", "empty_result")
+
+
+def hashing_embed(texts: list[str], n_features: int = 256) -> np.ndarray:
+    """Bag of words hashed into n_features columns, L2-normalised per text."""
+    vectorizer = HashingVectorizer(n_features=n_features, alternate_sign=False, norm="l2")
+    return vectorizer.transform(texts).toarray()
+
+
+@lru_cache(maxsize=1)
+def _sentence_model(name: str):
+    from sentence_transformers import SentenceTransformer
+
+    return SentenceTransformer(name)
+
+
+def sentence_embed(texts: list[str], model_name: str = "all-MiniLM-L6-v2") -> np.ndarray:
+    """Optional dense embedder. Needs the `embed` dependency group and a model download."""
+    try:
+        model = _sentence_model(model_name)
+    except ImportError as err:
+        raise SystemExit("sentence-transformers is not installed: run `uv sync --group embed`") from err
+    return np.asarray(model.encode(texts, normalize_embeddings=True))
+
+
+def get_embedder(name: str) -> Embedder:
+    if name == "hashing":
+        return hashing_embed
+    if name == "sentence":
+        return sentence_embed
+    raise ValueError(f"unknown embedder {name!r}; use 'hashing' or 'sentence'")
+
+
+# ---------------------------------------------------------------- blocks
+
+
+def query_features(records: Sequence[Step1Record], embed: Embedder = hashing_embed) -> np.ndarray:
+    """What a query-only router sees: the query text."""
+    return embed([r.query for r in records])
+
+
+def agent_features(records: Sequence[Step1Record], embed: Embedder = hashing_embed) -> np.ndarray:
+    """What the agent said and did at step 1: its thought and its tool call."""
+    return embed([f"{r.thought}\n{r.tool_name or 'no_tool'} {r.tool_args or ''}" for r in records])
+
+
+def observation_features(records: Sequence[Step1Record], embed: Embedder = hashing_embed) -> np.ndarray:
+    """What the environment returned at step 1: observation text plus programmatic flags."""
+    text = embed([r.observation or "" for r in records])
+    flags = np.array([[float(r.flags.get(name, False)) for name in FLAGS] for r in records])
+    return np.hstack([text, flags])
+
+
+def uncertainty_features(records: Sequence[Step1Record]) -> np.ndarray:
+    """The model's own single-pass uncertainty (missing values become 0 plus a marker)."""
+    values = np.array(
+        [
+            [
+                np.nan if r.logprob_mean is None else r.logprob_mean,
+                np.nan if r.entropy_mean is None else r.entropy_mean,
+            ]
+            for r in records
+        ]
+    )
+    missing = np.isnan(values).any(axis=1, keepdims=True).astype(float)
+    return np.hstack([np.nan_to_num(values), missing])
+
+
+# ---------------------------------------------------------------- feature sets
+
+
+def step1_features(
+    records: Sequence[Step1Record], embed: Embedder = hashing_embed, with_observation: bool = True
+) -> np.ndarray:
+    """What a closed-loop policy sees: query + step 1 (H3 turns the observation off)."""
+    blocks = [query_features(records, embed), agent_features(records, embed)]
+    if with_observation:
+        blocks.append(observation_features(records, embed))
+    return np.hstack(blocks)
+
+
+def query_plus_uncertainty(records: Sequence[Step1Record], embed: Embedder = hashing_embed) -> np.ndarray:
+    """Query + the model's own uncertainty only (H3's competitor)."""
+    return np.hstack([query_features(records, embed), uncertainty_features(records)])
