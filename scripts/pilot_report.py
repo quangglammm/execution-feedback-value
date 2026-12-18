@@ -99,13 +99,13 @@ def per_cell_table(episodes: list[EpisodeRecord]) -> dict[str, dict]:
     return table
 
 
-def recall_per_candidate(episodes: list[EpisodeRecord]) -> dict[str, float]:
-    """MuSiQue only: mean supporting-paragraph recall@k logged by the environment."""
-    recalls: dict[str, list[float]] = defaultdict(list)
+def mean_extra_per_candidate(episodes: list[EpisodeRecord], key: str) -> dict[str, float]:
+    """MuSiQue only: the mean of a number the environment logged in `extra`, per (arm, candidate)."""
+    values: dict[str, list[float]] = defaultdict(list)
     for e in episodes:
-        if e.extra.get("recall_at_k") is not None:
-            recalls[f"{e.arm}/{e.candidate}"].append(e.extra["recall_at_k"])
-    return {k: round(sum(v) / len(v), 4) for k, v in sorted(recalls.items())}
+        if e.extra.get(key) is not None:
+            values[f"{e.arm}/{e.candidate}"].append(e.extra[key])
+    return {k: round(sum(v) / len(v), 4) for k, v in sorted(values.items())}
 
 
 # ------------------------------------------------------------------ truncation and the guard
@@ -237,9 +237,10 @@ def build_report(
         "max_tokens_guard": guard_suggestion(episodes, step1s, current_guard),
         "sigma_of_candidate_differences": {arm: sigma_of_differences(episodes, arm) for arm in arms},
     }
-    recall = recall_per_candidate(episodes)
-    if recall:
-        report["recall_at_k"] = recall
+    for key in ("recall_at_k", "contains_gold"):
+        means = mean_extra_per_candidate(episodes, key)
+        if means:
+            report[key] = means
     return report
 
 
@@ -278,6 +279,8 @@ def print_report(r: dict) -> None:
             )
     if "recall_at_k" in r:
         print("\nMuSiQue supporting-paragraph recall@k:", r["recall_at_k"])
+    if "contains_gold" in r:
+        print("\nMuSiQue answers containing the gold (looser than accuracy above):", r["contains_gold"])
 
 
 def main() -> None:

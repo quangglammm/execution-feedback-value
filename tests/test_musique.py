@@ -12,6 +12,7 @@ from feedback_value.runtime.envs.musique import (
     BM25Index,
     Paragraph,
     RetrievalCache,
+    contains_gold,
     exact_match,
     normalize_answer,
 )
@@ -88,13 +89,31 @@ def make_env(tmp_path):
 
 def test_recall_at_k_counts_supporting_paragraphs_seen_at_any_point(tmp_path):
     query, env = make_env(tmp_path)
-    assert env.extra([env])["recall_at_k"] == 0.0
+    assert env.extra("", [env])["recall_at_k"] == 0.0
     env.execute("search", {"query": "capital of France"})
-    assert env.extra([env])["recall_at_k"] in (0.5, 1.0)
+    assert env.extra("", [env])["recall_at_k"] in (0.5, 1.0)
     fork = env.copy()
     fork.execute("search", {"query": "Germany Berlin"})
-    assert env.extra([env, fork])["recall_at_k"] == 1.0  # union over forks
+    assert env.extra("", [env, fork])["recall_at_k"] == 1.0  # union over forks
     assert env.copy().retrieved == env.retrieved and env.copy().index is env.index
+
+
+def test_contains_gold_accepts_extra_words_but_not_other_answers():
+    assert contains_gold("the Treaty of Paris (1783)", ["Treaty of Paris"])
+    assert contains_gold("at the Politburo", ["the Politburo", "Politburo"])
+    assert not contains_gold("1930s", ["1930"])  # whole words only
+    assert not contains_gold("the Louisiana Purchase", ["Treaty of Paris"])
+
+
+def test_a_verbose_right_answer_is_wrong_but_logged_as_containing_the_gold(tmp_path):
+    _, env = make_env(tmp_path)
+    for answer, correct, contains in [
+        ("Paris", True, True),
+        ("in Paris", False, True),
+        ("Rome", False, False),
+    ]:
+        text = f"The answer is {answer}."
+        assert (env.is_correct(text), env.extra(text, [env])["contains_gold"]) == (correct, contains)
 
 
 def test_search_observation_contains_paragraph_text_and_flags(tmp_path):

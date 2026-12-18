@@ -71,7 +71,7 @@ class FakeEnv:
     def is_correct(self, final_text: str) -> bool:
         return self.db.get("done") == "yes"
 
-    def extra(self, forks: list) -> dict:
+    def extra(self, final_text: str, forks: list) -> dict:
         return {"n_forks": len(forks)}
 
 

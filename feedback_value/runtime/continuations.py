@@ -134,8 +134,12 @@ def problem(state: State, *sections: str) -> str:
     return "\n\n".join(s for s in (question, *sections) if s)
 
 
-def render_trajectory(messages: list[dict]) -> str:
-    """The chat after the question, as readable text for a helper."""
+def render_trajectory(messages: list[dict], *, hide_messages: bool = False) -> str:
+    """The chat after the question, as readable text for a helper.
+
+    With `hide_messages`, what others wrote to the agent is replaced by a neutral marker, which
+    still shows where one attempt ends and the next begins.
+    """
     lines = []
     for msg in messages[2:]:
         if msg["role"] == "assistant":
@@ -145,6 +149,8 @@ def render_trajectory(messages: list[dict]) -> str:
                 lines.append(f"Tool call: {call['function']['name']}({call['function']['arguments']})")
         elif msg["role"] == "tool":
             lines.append(f"Tool result: {msg['content']}")
+        elif hide_messages:
+            lines.append("[The agent was asked to continue]")
         else:
             lines.append(f"[Message to the agent] {msg['content']}")
     return "\n".join(lines)
@@ -228,7 +234,9 @@ async def verifier(state: State, llm: LLM, seed: int, params: Params) -> Episode
         text = await team.solve(state)
 
     for _ in range(loops):
-        attempt = "Latest attempt:\n" + render_trajectory(state.messages)
+        # Earlier reviews are hidden: a verifier that saw an old "VERDICT: FAIL" judged that review
+        # instead of the attempt, and failed work it called correct (MuSiQue smoke, 2026-12-18).
+        attempt = "Latest attempt:\n" + render_trajectory(state.messages, hide_messages=True)
         review = await team.helper("Verifier", problem(state, attempt), state.env)
         if not verdict_is_fail(review):
             break
@@ -380,7 +388,7 @@ async def run_episode(
         call_output_tokens=([step1.tokens.output] if step1 else []) + episode.ledger.call_output_tokens,
         fault_injected=bool(step1 and step1.fault_injected),
         answer=episode.env.final_answer(episode.final_text),
-        extra=episode.env.extra(episode.forks) | (episode.votes or {}),
+        extra=episode.env.extra(episode.final_text, episode.forks) | (episode.votes or {}),
     )
     if transcripts:
         save_transcript(transcripts, record, episode.chats)

@@ -13,7 +13,13 @@ from feedback_value.records import CANDIDATES
 from feedback_value.runtime.agent import new_state, run_step1
 from feedback_value.runtime.continuations import Params, run_episode
 from feedback_value.runtime.envs.base import Query
-from feedback_value.runtime.prompts import READ_ONLY_NOTE, acting_note, read_only_note
+from feedback_value.runtime.prompts import (
+    QA_ANSWER_FORMAT,
+    READ_ONLY_NOTE,
+    acting_note,
+    read_only_note,
+    system_prompt,
+)
 from tests.fakes import FakeEnv, fake_benchmark, fake_llm
 
 QUERY = Query("q0", "Write done=yes.", "yes")
@@ -140,6 +146,37 @@ def test_agents_that_act_on_helpers_work_are_told_which_tools_only_they_have(can
     # alone and sc have no helpers; the fake verifier always passes, so its solver gets no message
     assert told == (candidate not in {"alone", "sc", "verifier"})
     assert note not in json.dumps(s1.messages)  # the shared step 1 is untouched
+
+
+@pytest.mark.parametrize("started", [True, False])
+def test_the_verifier_never_sees_an_earlier_review(started):
+    """A verifier shown its old "VERDICT: FAIL" judged that, not the work (MuSiQue smoke, 2026-12-18)."""
+    llm = fake_llm()
+    plain = llm.script
+    review = "VERDICT: FAIL\nOLD COMPLAINT"
+    llm.script = lambda m, t, s: review if "You are a verifier" in m[0]["content"] else plain(m, t, s)
+    step1, start = None, new_state(QUERY, FakeEnv())
+    if started:
+        step1, start = asyncio.run(run_step1(QUERY, FakeEnv(), llm, 0, benchmark="fake", max_tool_chars=2000))
+    asyncio.run(run_episode("verifier", start, llm, 1, Params(), query=QUERY, benchmark="fake", step1=step1))
+
+    shown = [m[1]["content"] for m, _ in llm.calls if "You are a verifier" in m[0]["content"]]
+    assert len(shown) == 2  # both rounds ran
+    assert not any("OLD COMPLAINT" in s for s in shown)
+    assert "[The agent was asked to continue]" in shown[1] and "Tool result: ok" in shown[1]
+    # the solver still gets every review
+    solver_chats = [m for m, _ in llm.calls if "You are a verifier" not in m[0]["content"]]
+    assert sum("OLD COMPLAINT" in (m["content"] or "") for m in solver_chats[-1]) == 2
+
+
+def test_every_role_that_answers_a_question_gets_the_same_answer_rule():
+    def prompt(role, domain="qa"):
+        return system_prompt(domain, "", role, read_only=False)
+
+    for role in ("Solver", "Judge", "Synthesizer", "Debater"):
+        assert prompt(role).count(QA_ANSWER_FORMAT) == 1
+        assert QA_ANSWER_FORMAT not in prompt(role, "workbench")
+    assert QA_ANSWER_FORMAT not in prompt("Verifier")
 
 
 def test_no_acting_note_when_nothing_is_hidden():

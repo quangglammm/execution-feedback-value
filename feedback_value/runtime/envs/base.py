@@ -56,7 +56,7 @@ class Env(Protocol):
         """Outcome-based scoring of the finished episode."""
         ...
 
-    def extra(self, forks: list[Env]) -> dict:
+    def extra(self, final_text: str, forks: list[Env]) -> dict:
         """Benchmark-specific numbers for EpisodeRecord.extra. `forks` are all the environments
         the episode used (more than one only for self-consistency)."""
         ...

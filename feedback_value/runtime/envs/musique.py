@@ -152,6 +152,16 @@ def exact_match(prediction: str, golds: list[str]) -> bool:
     return normalize_answer(prediction) in {normalize_answer(g) for g in golds}
 
 
+def contains_gold(prediction: str, golds: list[str]) -> bool:
+    """Looser than exact match: a gold answer appears in the prediction as whole words.
+
+    Reported beside exact match, never instead of it: the gap shows how many answers were right
+    but worded with something extra.
+    """
+    padded = f" {normalize_answer(prediction)} "
+    return any(f" {normalize_answer(g)} " in padded for g in golds)
+
+
 def extract_answer(text: str) -> str:
     """The text after the last 'The answer is'; if the model did not use it, the last line."""
     found = re.findall(r"the answer is[:\s]*([^\n]+)", text, re.IGNORECASE)
@@ -204,15 +214,21 @@ class MusiqueEnv:
     def final_answer(self, final_text: str) -> str:
         return extract_answer(final_text)
 
-    def is_correct(self, final_text: str) -> bool:
-        golds = [self.query.gold, *self.query.meta["aliases"]]
-        return exact_match(extract_answer(final_text), golds)
+    def golds(self) -> list[str]:
+        return [self.query.gold, *self.query.meta["aliases"]]
 
-    def extra(self, forks: list[Env]) -> dict:
-        """recall@k: the share of the question's supporting paragraphs the episode retrieved at any point."""
+    def is_correct(self, final_text: str) -> bool:
+        return exact_match(extract_answer(final_text), self.golds())
+
+    def extra(self, final_text: str, forks: list[Env]) -> dict:
+        """recall@k: the share of the question's supporting paragraphs the episode retrieved at any point.
+        contains_gold: the looser score, as a check on exact match."""
         seen = set().union(*(f.retrieved for f in forks))  # type: ignore[attr-defined]
         supporting = set(self.query.meta["supporting"])
-        return {"recall_at_k": len(seen & supporting) / len(supporting) if supporting else None}
+        return {
+            "recall_at_k": len(seen & supporting) / len(supporting) if supporting else None,
+            "contains_gold": contains_gold(extract_answer(final_text), self.golds()),
+        }
 
 
 # ------------------------------------------------------------------ loading

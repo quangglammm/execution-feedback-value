@@ -170,7 +170,7 @@ class WorkBenchEnv:
         with bound_state(self.wb, None):
             return bool(self.wb.evaluation.is_correct(list(self.actions), expected, ""))
 
-    def extra(self, forks: list[Env]) -> dict:
+    def extra(self, final_text: str, forks: list[Env]) -> dict:
         return {}
 
 

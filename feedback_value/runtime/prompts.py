@@ -2,6 +2,15 @@
 
 from __future__ import annotations
 
+# Answers are scored by exact match, so anything added to the right answer makes it wrong. Verbose
+# answers ("the Treaty of Paris (1783)", "at the Politburo") cost the team candidates most (MuSiQue
+# smoke test, 2026-12-18), so every agent that answers gets the same rule.
+QA_ANSWER_FORMAT = (
+    "End your response with a final line of the form: The answer is <short answer>. "
+    "The short answer is only the name, date or number the question asks for, in the shortest form the "
+    "passages use: no leading preposition, no explanation and nothing in parentheses."
+)
+
 SOLVER = {
     "workbench": (
         "You are a workplace assistant with access to email, calendar, analytics, project management and "
@@ -11,14 +20,13 @@ SOLVER = {
     ),
     "qa": (
         "You are a researcher answering a multi-hop question. Use the search tool to find the passages you "
-        "need, one hop at a time, and answer from what the passages say. "
-        "End your response with a final line of the form: The answer is <short answer>."
+        "need, one hop at a time, and answer from what the passages say. " + QA_ANSWER_FORMAT
     ),
 }
 
 ANSWER_FORMAT = {
     "workbench": "End your response with a one-line summary of the actions you took.",
-    "qa": "End your response with a final line of the form: The answer is <short answer>.",
+    "qa": QA_ANSWER_FORMAT,
 }
 
 HELPERS = {

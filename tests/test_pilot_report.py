@@ -98,12 +98,14 @@ def test_truncation_warning_and_rates_per_arm():
     assert "warning" in g and "2048" in g["warning"]
 
 
-def test_recall_per_candidate_and_full_report_roundtrip(tmp_path):
+def test_logged_extras_per_candidate_and_full_report_roundtrip(tmp_path):
     eps = two_candidates()
     for e in eps:
         e.extra["recall_at_k"] = 1.0 if e.candidate == "sc" else 0.5
+        e.extra["contains_gold"] = e.correct or e.query_id == "q9"
     report = pr.build_report([step1(f"q{q}") for q in range(10)], eps)
     assert report["recall_at_k"] == {"branch/alone": 0.5, "branch/sc": 1.0}
+    assert report["contains_gold"] == {"branch/alone": 0.6, "branch/sc": 0.8}
     assert report["n_queries"] == 10 and report["single_agent"]["mean"] == 0.5
     json.dumps(report)  # serialisable
     pr.print_report(report)
