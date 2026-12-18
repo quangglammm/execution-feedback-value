@@ -163,10 +163,14 @@ def contains_gold(prediction: str, golds: list[str]) -> bool:
 
 
 def extract_answer(text: str) -> str:
-    """The text after the last 'The answer is'; if the model did not use it, the last line."""
+    """The text after the last 'The answer is'; if the model did not use it, the last line.
+
+    Empty ones are skipped: a reply cut off right after "The answer is " keeps the answer it gave before.
+    """
     found = re.findall(r"the answer is[:\s]*([^\n]+)", text, re.IGNORECASE)
     if found:
-        return found[-1].strip().rstrip(".")
+        answers = [a.strip().rstrip(".") for a in found]
+        return next((a for a in reversed(answers) if a), "")
     lines = text.strip().splitlines()
     return lines[-1].strip() if lines else ""
 

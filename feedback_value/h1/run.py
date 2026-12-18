@@ -84,6 +84,8 @@ def build_llm(model_cfg: dict) -> OpenAICompatLLM:
         base_url=model_cfg.get("base_url"),
         temperature=model_cfg.get("temperature", 0.7),
         top_p=model_cfg.get("top_p", 1.0),
+        top_k=model_cfg.get("top_k"),
+        presence_penalty=model_cfg.get("presence_penalty", 0.0),
         max_tokens=model_cfg.get("max_tokens", 2048),
         thinking=model_cfg.get("thinking", False),
         logprobs=model_cfg.get("logprobs", 0),

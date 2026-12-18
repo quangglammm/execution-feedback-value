@@ -14,6 +14,7 @@ overview files (00 to 04); this file says how to build and run it.
 | Cross-benchmark plots | Cost shown normalised: tokens divided by that benchmark's single-agent mean. |
 | MuSiQue retriever | Closed pool: BM25 over the question's own 20 paragraphs. Index built once and frozen, hash recorded in the pre-registration. Fixed top-k, ties broken by paragraph id. Every query to result pair cached and replayed, so two arms issuing the same search see the same paragraphs. Supporting-paragraph recall@k reported per arm (`EpisodeRecord.extra["recall_at_k"]`). Retrieved text counts as input tokens. |
 | Models | Qwen3.5-9B FP8, thinking off (4B if the 9B pilots above 60%). Replication: **Ministral 3 8B** (Gemma 4 has no 12B; Gemma 4 E4B only if the 4B is locked). Upper regime: Qwen4-35B-A3B. |
+| Sampling | The model card's own settings for the mode we run. Qwen3.5-9B, non-thinking: temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5. The same for every candidate and both benchmarks. |
 | Candidates | K = 8, frozen on the dev split: alone, self-consistency, planner-executor, verifier, critic, two-level team, debate, random DAG. |
 | Inference | 5-fold CV grouped by query id; query-level bootstrap (B = 2000, fixed seed); one-sided alpha = 0.05. |
 | Test order | H1 first. H2 and H3 afterwards in a fixed order on the same runs (no extra alpha, no extra runs). H4 is an applied audit. |

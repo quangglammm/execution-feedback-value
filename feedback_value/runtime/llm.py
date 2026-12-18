@@ -64,6 +64,8 @@ class OpenAICompatLLM:
         api_key: str = "EMPTY",
         temperature: float = 0.7,
         top_p: float = 1.0,
+        top_k: int | None = None,  # None = not sent, the server's default applies
+        presence_penalty: float = 0.0,
         max_tokens: int = 2048,
         thinking: bool = False,
         logprobs: int = 0,  # top-k alternatives per token, for calls that ask; 0 = never request
@@ -75,6 +77,8 @@ class OpenAICompatLLM:
         self.model = model
         self.temperature = temperature
         self.top_p = top_p
+        self.top_k = top_k
+        self.presence_penalty = presence_penalty
         self.max_tokens = max_tokens
         self.thinking = thinking
         self.logprobs = logprobs
@@ -92,11 +96,14 @@ class OpenAICompatLLM:
             "messages": messages,
             "temperature": self.temperature,
             "top_p": self.top_p,
+            "presence_penalty": self.presence_penalty,
             "max_tokens": self.max_tokens,
             "seed": seed,
             # Qwen3-style chat templates read this switch; other templates ignore it.
             "extra_body": {"chat_template_kwargs": {"enable_thinking": self.thinking}},
         }
+        if self.top_k is not None:
+            args["extra_body"]["top_k"] = self.top_k  # a vLLM extension, not in the OpenAI API
         if tools:
             args["tools"] = tools
             args["tool_choice"] = "auto"

@@ -4,11 +4,17 @@ from __future__ import annotations
 
 # Answers are scored by exact match, so anything added to the right answer makes it wrong. Verbose
 # answers ("the Treaty of Paris (1783)", "at the Politburo") cost the team candidates most (MuSiQue
-# smoke test, 2026-12-18), so every agent that answers gets the same rule.
+# smoke test, 2026-12-18), so every agent that answers gets the same rule. Two things it must avoid:
+#   * a second sentence shaped like an answer. "The short answer is only the name..." was copied into
+#     the final line ("1600. The short answer is 1600") and made right answers wrong;
+#   * room to dither. Every question has an answer in its pool, and agents that could not find it
+#     looped on "Wait, let me check..." until the max_tokens guard cut them off.
 QA_ANSWER_FORMAT = (
-    "End your response with a final line of the form: The answer is <short answer>. "
-    "The short answer is only the name, date or number the question asks for, in the shortest form the "
-    "passages use: no leading preposition, no explanation and nothing in parentheses."
+    "End your response with a final line of the form: The answer is <answer>. "
+    "In place of <answer> write just the name, date or number the question asks for, in the shortest "
+    "form the passages use: no leading preposition, no explanation and nothing in parentheses. "
+    "If the passages do not settle the question, give your best guess instead of saying that it is "
+    "unknown or not found. Write the final line once, then stop."
 )
 
 SOLVER = {

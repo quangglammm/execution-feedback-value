@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
+from feedback_value.h1.run import build_llm
 from feedback_value.runtime import llm as llm_module
 from feedback_value.runtime.llm import OpenAICompatLLM
 
@@ -43,6 +46,23 @@ def test_logprobs_are_requested_only_by_calls_that_ask(monkeypatch):
     asyncio.run(model.chat([], seed=0))
     asyncio.run(model.chat([], seed=0, logprobs=True))
     assert "logprobs" not in requests[0] and requests[1]["top_logprobs"] == 5
+
+
+def test_sampling_settings_reach_the_server(monkeypatch):
+    model, requests = client(monkeypatch, failures=0, top_p=0.8, top_k=20, presence_penalty=1.5)
+    asyncio.run(model.chat([], seed=0))
+    assert requests[0]["top_p"] == 0.8 and requests[0]["presence_penalty"] == 1.5
+    assert requests[0]["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}, "top_k": 20}
+
+    model, requests = client(monkeypatch, failures=0)
+    asyncio.run(model.chat([], seed=0))
+    assert "top_k" not in requests[0]["extra_body"]
+
+
+def test_every_config_uses_the_same_sampling_settings():
+    configs = [yaml.safe_load(p.read_text())["model"] for p in Path("configs").glob("*.yaml")]
+    models = [build_llm(c) for c in configs]
+    assert {(m.temperature, m.top_p, m.top_k, m.presence_penalty) for m in models} == {(0.7, 0.8, 20, 1.5)}
 
 
 def test_retries_are_counted_and_the_sdk_adds_none_of_its_own(monkeypatch):

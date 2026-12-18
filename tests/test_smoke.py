@@ -78,7 +78,7 @@ def musique_cfg(tmp_path):
     return {**CFG, "benchmark": "musique", "data_path": str(path), "query_seed": 0, "limit": 2}
 
 
-def musique_llm():
+def musique_llm(answer="The answer is x."):
     """Search once with the question, then answer; helpers answer in prose."""
 
     def script(messages, tools, seed):
@@ -88,10 +88,8 @@ def musique_llm():
             for r in ("planner", "verifier", "critic", "manager", "specialist", "debater")
         ):
             return "VERDICT: PASS" if "verifier" in system else "Search for the author, then the birthplace."
-        if messages[-1]["role"] == "tool":
-            return "The answer is x."
         if any(m["role"] == "tool" for m in messages):
-            return "The answer is x."
+            return answer
         return FakeReply(tool_calls=[("search", json.dumps({"query": "author of Zebra Book"}))])
 
     return FakeLLM(script)
@@ -103,7 +101,25 @@ def test_musique_run_also_checks_the_retrieval_cache(tmp_path, capsys):
         capsys.readouterr().out,
     )
     assert ok, out
-    assert "PASS  MuSiQue retrieval cache replays identical results" in out and out.count("PASS  ") == 9
+    assert "PASS  MuSiQue retrieval cache replays identical results" in out and out.count("PASS  ") == 10
+
+
+def test_an_answer_that_copies_the_prompt_fails_the_run(tmp_path, capsys):
+    llm = musique_llm("The answer is 1600. The short answer is 1600.")
+    ok = smoke.run_smoke(musique_cfg(tmp_path), 2, llm, tmp_path / "out")
+    assert not ok and "FAIL  no final answer copies the prompt" in capsys.readouterr().out
+
+
+def test_copied_wording_is_told_apart_from_real_answers():
+    for copied in [
+        "1600. The short answer is 1600",
+        '<answer>"',
+        "just the name, date or number",
+        "The answer is not found",
+    ]:
+        assert smoke.copies_the_prompt(copied), copied
+    for real in ["1600", "Sea, Air, and Land", "the Politburo", "not found in the passages", ""]:
+        assert not smoke.copies_the_prompt(real), real
 
 
 def test_everything_printed_is_also_saved_to_the_log(tmp_path, capsys):

@@ -18,6 +18,7 @@ import argparse
 import asyncio
 import contextlib
 import json
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -32,6 +33,7 @@ from feedback_value.runtime.agent import rebuild_state
 from feedback_value.runtime.envs import musique
 from feedback_value.runtime.envs.base import Benchmark
 from feedback_value.runtime.llm import LLM, Reply
+from feedback_value.runtime.prompts import QA_ANSWER_FORMAT
 
 TRUNCATION_TARGET = 0.005  # the plan's per-arm limit on calls that hit the max_tokens guard
 
@@ -126,7 +128,11 @@ def run_smoke(cfg: dict, n: int, llm: LLM, outdir: Path, benchmark: Benchmark | 
         check_usage_is_plausible(tap),
         check_truncation(episodes, tap),
         check_step1_replays(benchmark, cfg, step1s),
-        *([check_cache_replay(cache, benchmark)] if cfg["benchmark"] == "musique" else []),
+        *(
+            [check_cache_replay(cache, benchmark), check_answers_do_not_copy_the_prompt(episodes)]
+            if cfg["benchmark"] == "musique"
+            else []
+        ),
         check_no_exceptions(failures, tap),
     ]
     note_retries(llm)
@@ -276,6 +282,21 @@ def check_cache_replay(cache_path: str, benchmark: Benchmark) -> bool:
         "MuSiQue retrieval cache replays identical results",
         f"{len(fresh.results)} searches, {bad} differ",
     )
+
+
+def copies_the_prompt(answer: str) -> bool:
+    """Does this answer repeat the answer rule instead of just answering? Either a second "answer is",
+    the <answer> placeholder, or any four words in a row from the rule."""
+    if re.search(r"answer is\b|answer>", answer, re.IGNORECASE):
+        return True
+    words, rule = musique.tokenize(answer), f" {' '.join(musique.tokenize(QA_ANSWER_FORMAT))} "
+    return any(f" {' '.join(words[i : i + 4])} " in rule for i in range(len(words) - 3))
+
+
+def check_answers_do_not_copy_the_prompt(episodes) -> bool:
+    """MuSiQue is scored by exact match, so wording copied from the prompt makes right answers wrong."""
+    bad = [(e.query_id, e.candidate, e.answer) for e in episodes if copies_the_prompt(e.answer or "")]
+    return report(not bad, "no final answer copies the prompt", f"{len(bad)} of {len(episodes)} {bad[:2]}")
 
 
 def check_no_exceptions(failures: list[str], tap: UsageTap) -> bool:

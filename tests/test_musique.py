@@ -82,6 +82,11 @@ def test_exact_match_uses_squad_normalization():
     assert musique.extract_answer("Thinking...\nThe answer is Paris.") == "Paris"
 
 
+def test_a_reply_cut_off_mid_sentence_keeps_its_last_stated_answer():
+    assert musique.extract_answer("The answer is 1943.\n\nThe answer is 1930.\n\nThe answer is ") == "1930"
+    assert musique.extract_answer("The answer is ") == ""
+
+
 def make_env(tmp_path):
     query = Query("q1", "What is the capital of France?", "Paris", {"aliases": [], "supporting": [0, 1]})
     return query, musique.MusiqueEnv(query, BM25Index(POOL), RetrievalCache(tmp_path / "c.jsonl"))
