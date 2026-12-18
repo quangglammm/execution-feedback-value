@@ -3,8 +3,9 @@
     uv run python scripts/smoke.py --config configs/smoke_workbench.yaml -n 10
 
 Runs the first N queries of the config on the branch arm with all eight candidates and R = 1 seed,
-into a fresh folder (default results/smoke/<benchmark>-<time>), then prints PASS/FAIL lines. Exit code
-is 1 if any check fails. Use it before the pilot: the pilot is only worth starting if this is clean.
+into a fresh folder (default results/smoke/<benchmark>-<time>), then prints PASS/FAIL lines. Everything
+printed is also saved as smoke.log in that folder. Exit code is 1 if any check fails. Use it before the
+pilot: the pilot is only worth starting if this is clean.
 
 All model calls go through a thin `UsageTap` that remembers every reply as the server reported it, so
 the ledger in the records can be compared with an independent count. `run_smoke` takes the model as an
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import sys
 import time
@@ -304,6 +306,35 @@ def summarize(episodes) -> None:
     print()
 
 
+class Tee:
+    """A text stream that writes to several streams at once: the terminal and the log file."""
+
+    def __init__(self, *streams) -> None:
+        self.streams = streams
+
+    def write(self, text: str) -> int:
+        for stream in self.streams:
+            stream.write(text)
+            stream.flush()  # so the log is complete even if the run is interrupted
+        return len(text)
+
+    def flush(self) -> None:
+        for stream in self.streams:
+            stream.flush()
+
+
+@contextlib.contextmanager
+def logged_to(path: Path):
+    """Copy everything printed (stdout and stderr, so failures too) to `path`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with (
+        path.open("a") as log,
+        contextlib.redirect_stdout(Tee(sys.stdout, log)),
+        contextlib.redirect_stderr(Tee(sys.stderr, log)),
+    ):
+        yield
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", required=True, help="e.g. configs/smoke_workbench.yaml")
@@ -312,13 +343,14 @@ def main() -> int:
     args = parser.parse_args()
     cfg = yaml.safe_load(Path(args.config).read_text())
     outdir = Path(args.outdir or f"results/smoke/{cfg['benchmark']}-{time.strftime('%Y%m%d-%H%M%S')}")
-    print(
-        f"smoke test: {cfg['benchmark']}, {args.n} queries, "
-        f"model {cfg['model']['name']} at {cfg['model'].get('base_url')}"
-    )
-    ok = run_smoke(cfg, args.n, h1.build_llm(cfg["model"]), outdir)
-    print(f"records in {outdir}")
-    print("SMOKE " + ("PASSED" if ok else "FAILED"))
+    with logged_to(outdir / "smoke.log"):
+        print(
+            f"smoke test: {cfg['benchmark']}, {args.n} queries, model {cfg['model']['name']} at "
+            f"{cfg['model'].get('base_url')}, concurrency {cfg['model'].get('concurrency')}"
+        )
+        ok = run_smoke(cfg, args.n, h1.build_llm(cfg["model"]), outdir)
+        print(f"records and smoke.log in {outdir}")
+        print("SMOKE " + ("PASSED" if ok else "FAILED"))
     return 0 if ok else 1
 
 

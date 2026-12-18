@@ -4,6 +4,7 @@ kind of breakage is caught."""
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import replace
 
 from feedback_value import records
@@ -103,3 +104,13 @@ def test_musique_run_also_checks_the_retrieval_cache(tmp_path, capsys):
     )
     assert ok, out
     assert "PASS  MuSiQue retrieval cache replays identical results" in out and out.count("PASS  ") == 9
+
+
+def test_everything_printed_is_also_saved_to_the_log(tmp_path, capsys):
+    with smoke.logged_to(tmp_path / "run" / "smoke.log"):
+        print("PASS  a check")
+        print("FAILED an episode", file=sys.stderr)
+    print("after the run")
+    assert (tmp_path / "run" / "smoke.log").read_text() == "PASS  a check\nFAILED an episode\n"
+    shown = capsys.readouterr()
+    assert shown.out == "PASS  a check\nafter the run\n" and shown.err == "FAILED an episode\n"
