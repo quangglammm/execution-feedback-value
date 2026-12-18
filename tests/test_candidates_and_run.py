@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
@@ -12,6 +13,7 @@ from feedback_value.records import CANDIDATES
 from feedback_value.runtime.agent import new_state, run_step1
 from feedback_value.runtime.continuations import Params, run_episode
 from feedback_value.runtime.envs.base import Query
+from feedback_value.runtime.prompts import READ_ONLY_NOTE, acting_note, read_only_note
 from tests.fakes import FakeEnv, fake_benchmark, fake_llm
 
 QUERY = Query("q0", "Write done=yes.", "yes")
@@ -24,7 +26,10 @@ def test_candidate_runs_from_the_shared_step1(candidate):
     ep = asyncio.run(run_episode(candidate, s1, llm, 1, Params(), query=QUERY, benchmark="fake", step1=step1))
     assert ep.correct and ep.candidate == candidate and ep.arm == "branch"
     assert ep.tokens.total > step1.tokens.total and ep.n_calls >= 2
-    assert ep.extra == {"n_forks": 3 if candidate == "sc" else 1}
+    if candidate == "sc":  # every member wrote done=yes, so all three agree and member 0 wins
+        assert ep.extra == {"n_forks": 3, "sc_vote_keys": ['[["done", "yes"]]'] * 3, "sc_winner": 0}
+    else:
+        assert ep.extra == {"n_forks": 1}
 
 
 @pytest.mark.parametrize("candidate", CANDIDATES)
@@ -105,3 +110,55 @@ def test_fault_injection_in_a_run(tmp_path):
     episodes = {e.query_id: e for e in records.read_episodes(cfg["output"]["episodes"]) if e.seed == 0}
     for r in step1:
         assert episodes[r.query_id].fault_injected == r.fault_injected
+
+
+def test_read_only_helpers_are_told_the_acting_agent_has_the_hidden_tools():
+    """A read-only helper must not conclude a write tool does not exist (WorkBench smoke, 2026-12-18)."""
+    llm = fake_llm()
+    step1, s1 = asyncio.run(run_step1(QUERY, FakeEnv(), llm, 0, benchmark="fake", max_tool_chars=2000))
+    asyncio.run(run_episode("verifier", s1, llm, 1, Params(), query=QUERY, benchmark="fake", step1=step1))
+    systems = {messages[0]["content"] for messages, *_ in llm.calls}
+    verifier = next(s for s in systems if "You are a verifier" in s)
+    assert "hidden from you: write." in verifier
+    solver = next(s for s in systems if "You are a verifier" not in s)
+    assert "hidden from you" not in solver  # the acting agent is told nothing of the kind
+
+
+def test_read_only_note_without_hidden_tools_is_the_plain_one():
+    assert read_only_note([]) == READ_ONLY_NOTE
+    assert "a.b, c.d" in read_only_note(["a.b", "c.d"])
+
+
+@pytest.mark.parametrize("candidate", CANDIDATES)
+def test_agents_that_act_on_helpers_work_are_told_which_tools_only_they_have(candidate):
+    """Acting agents believed helpers who said a write tool was unavailable (second smoke, 2026-12-18)."""
+    llm = fake_llm()
+    step1, s1 = asyncio.run(run_step1(QUERY, FakeEnv(), llm, 0, benchmark="fake", max_tool_chars=2000))
+    asyncio.run(run_episode(candidate, s1, llm, 1, Params(), query=QUERY, benchmark="fake", step1=step1))
+    note = acting_note(["write"])
+    told = any(note in (m["content"] or "") for messages, _ in llm.calls for m in messages)
+    # alone and sc have no helpers; the fake verifier always passes, so its solver gets no message
+    assert told == (candidate not in {"alone", "sc", "verifier"})
+    assert note not in json.dumps(s1.messages)  # the shared step 1 is untouched
+
+
+def test_no_acting_note_when_nothing_is_hidden():
+    assert acting_note([]) == ""
+
+
+def test_only_the_step1_call_asks_for_logprobs():
+    llm = fake_llm()
+    step1, s1 = asyncio.run(run_step1(QUERY, FakeEnv(), llm, 0, benchmark="fake", max_tool_chars=2000))
+    asyncio.run(run_episode("debate", s1, llm, 1, Params(), query=QUERY, benchmark="fake", step1=step1))
+    assert llm.asked_logprobs[0] and not any(llm.asked_logprobs[1:]) and len(llm.asked_logprobs) > 3
+
+
+def test_transcripts_hold_every_agents_chat_once(tmp_path):
+    path = tmp_path / "transcripts.jsonl"
+    cfg = config(tmp_path, arms=["branch"], seeds=1, candidates=["critic", "sc"])
+    cfg["output"]["transcripts"] = str(path)
+    asyncio.run(run_h1(cfg, fake_benchmark(1), fake_llm()))
+    lines = {d["candidate"]: d for d in map(json.loads, path.read_text().splitlines())}
+    assert [c["agent"] for c in lines["critic"]["chats"]] == ["Critic", "Solver"]
+    assert [c["agent"] for c in lines["sc"]["chats"]] == ["Solver"] * 3
+    assert lines["critic"]["correct"] and lines["critic"]["chats"][1]["messages"][-1]["role"] == "assistant"

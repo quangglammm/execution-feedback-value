@@ -61,6 +61,9 @@ See [docs/data.md](docs/data.md) for sources and pinned versions.
     uv run python scripts/pilot_report.py --step1 results/pilot/workbench.step1.jsonl \
         --episodes results/pilot/workbench.episodes.jsonl --out results/pilot/workbench.report.json
 
+Smoke and pilot runs also write `*.transcripts.jsonl`: every agent's full chat per episode, for reading what
+went wrong. The analysis never uses it; set `output.transcripts` in a config to turn it on.
+
 The report gives single-agent accuracy against the 40-60% band, tokens per arm, a suggested `max_tokens`
 guard, truncation, and sigma-hat with the implied N.
 

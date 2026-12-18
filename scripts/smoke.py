@@ -46,9 +46,11 @@ class UsageTap:
     prompt_chars: list[int] = field(default_factory=list)  # size of each prompt, for a plausibility check
     errors: list[str] = field(default_factory=list)
 
-    async def chat(self, messages: list[dict], *, seed: int, tools: list[dict] | None = None) -> Reply:
+    async def chat(
+        self, messages: list[dict], *, seed: int, tools: list[dict] | None = None, logprobs: bool = False
+    ) -> Reply:
         try:
-            reply = await self.inner.chat(messages, seed=seed, tools=tools)
+            reply = await self.inner.chat(messages, seed=seed, tools=tools, logprobs=logprobs)
         except Exception as e:
             self.errors.append(f"{type(e).__name__}: {e}")
             raise
@@ -70,6 +72,7 @@ def smoke_config(cfg: dict, n: int, outdir: Path) -> dict:
     output = {
         "step1": str(outdir / f"{stem}.step1.jsonl"),
         "episodes": str(outdir / f"{stem}.episodes.jsonl"),
+        "transcripts": str(outdir / f"{stem}.transcripts.jsonl"),
         "retrieval_cache": str(outdir / f"{stem}.retrieval_cache.jsonl")
         if cfg["benchmark"] == "musique"
         else None,
@@ -124,6 +127,7 @@ def run_smoke(cfg: dict, n: int, llm: LLM, outdir: Path, benchmark: Benchmark | 
         *([check_cache_replay(cache, benchmark)] if cfg["benchmark"] == "musique" else []),
         check_no_exceptions(failures, tap),
     ]
+    note_retries(llm)
     summarize(episodes)
     return all(checks)
 
@@ -279,6 +283,12 @@ def check_no_exceptions(failures: list[str], tap: UsageTap) -> bool:
         f"{len(failures)} failed episodes/steps, {len(tap.errors)} failed calls; "
         f"{(failures + tap.errors)[:2]}",
     )
+
+
+def note_retries(llm: LLM) -> None:
+    """Not a check: a retried call that then worked is fine, but many of them mean a shaky connection."""
+    errors = getattr(llm, "retry_errors", [])
+    print(f"NOTE  {len(errors)} retried attempts" + (f"   [e.g. {errors[:2]}]" if errors else ""))
 
 
 def summarize(episodes) -> None:

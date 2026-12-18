@@ -114,6 +114,11 @@ class Run:
     def episodes_path(self) -> str:
         return self.cfg["output"]["episodes"]
 
+    @property
+    def transcripts_path(self) -> str | None:
+        """Optional: every agent's chat, for debugging (smoke and pilot; large for a full run)."""
+        return self.cfg["output"].get("transcripts")
+
 
 def episode_key(e: records.EpisodeRecord) -> EpisodeKey:
     return (e.query_id, e.arm, e.candidate, e.seed, e.step1_seed)
@@ -187,6 +192,7 @@ async def run_branch_group(run: Run, query: Query, step1_seed: int) -> None:
                 query=query,
                 benchmark=run.benchmark.name,
                 step1=step1,
+                transcripts=run.transcripts_path,
             )
             records.append(run.episodes_path, ep)
         except Exception as e:
@@ -216,6 +222,7 @@ async def run_native_group(run: Run, query: Query) -> None:
                 query=query,
                 benchmark=run.benchmark.name,
                 step1=None,
+                transcripts=run.transcripts_path,
             )
             records.append(run.episodes_path, ep)
         except Exception as e:
@@ -251,7 +258,12 @@ def main() -> None:
     cfg = yaml.safe_load(Path(parser.parse_args().config).read_text())
     benchmark = build_benchmark(cfg)
     print(f"{benchmark.name}: {len(benchmark.queries)} queries -> {cfg['output']['episodes']}")
-    asyncio.run(run_h1(cfg, benchmark, build_llm(cfg["model"])))
+    llm = build_llm(cfg["model"])
+    asyncio.run(run_h1(cfg, benchmark, llm))
+    print(
+        f"{len(llm.retry_errors)} retried attempts"
+        + (f", e.g. {llm.retry_errors[:2]}" if llm.retry_errors else "")
+    )
 
 
 if __name__ == "__main__":

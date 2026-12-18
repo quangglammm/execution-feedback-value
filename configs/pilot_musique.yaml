@@ -46,4 +46,5 @@ fault_injection:
 output:
   step1: results/pilot/musique.step1.jsonl
   episodes: results/pilot/musique.episodes.jsonl
+  transcripts: results/pilot/musique.transcripts.jsonl   # every agent's chat, for debugging
   retrieval_cache: results/pilot/musique.retrieval_cache.jsonl

@@ -58,16 +58,53 @@ HELPERS = {
 # Helpers that finish the task must end the way the solver does.
 FINISHING_ROLES = {"Judge", "Synthesizer", "Debater"}
 READ_ONLY_NOTE = "You can only look things up; you cannot change anything."
+# Without this, read-only helpers that cannot see e.g. email.send_email told the acting agent it
+# does not exist, and the acting agent believed them (WorkBench smoke test, 2026-12-18).
+HIDDEN_TOOLS_NOTE = (
+    "You can only look things up. The agent who acts on your work also has these tools, which are "
+    "hidden from you: {tools}. Do not conclude that an action is impossible because you cannot call it."
+)
+# The other half of the same problem: agents that could act still repeated a helper's "that tool is not
+# available" and stopped (second smoke test, 2026-12-18). The solver gets it with the
+# helpers' messages, the judge and synthesizer in their system prompt; the shared step 1 never has it.
+ACTING_NOTE = (
+    "You are the agent who acts. The other agents could not see these tools, but you can call them: "
+    "{tools}. If another agent says one of them is unavailable, that is true only for that agent. "
+    "Use them if the request calls for it."
+)
 
 
-def system_prompt(domain: str, preamble: str, role: str, *, read_only: bool, **fmt: object) -> str:
-    """The system prompt of one agent. `role` is "Solver" or a key of HELPERS."""
+def read_only_note(hidden_tools: list[str]) -> str:
+    """What a read-only helper is told about the tools it cannot use."""
+    return HIDDEN_TOOLS_NOTE.format(tools=", ".join(hidden_tools)) if hidden_tools else READ_ONLY_NOTE
+
+
+def acting_note(hidden_tools: list[str]) -> str:
+    """What the acting agent is told about the tools its helpers could not see ("" if they saw all)."""
+    return ACTING_NOTE.format(tools=", ".join(hidden_tools)) if hidden_tools else ""
+
+
+def system_prompt(
+    domain: str,
+    preamble: str,
+    role: str,
+    *,
+    read_only: bool,
+    hidden_tools: list[str] | None = None,
+    **fmt: object,
+) -> str:
+    """The system prompt of one agent. `role` is "Solver" or a key of HELPERS.
+
+    `hidden_tools` are the tools read-only helpers cannot call but the acting agent can.
+    """
     if role == "Solver":
         parts = [preamble, SOLVER[domain]]
     else:
         parts = [preamble, HELPERS[role].format(**fmt)]
         if read_only:
-            parts.append(READ_ONLY_NOTE)
+            parts.append(read_only_note(hidden_tools or []))
+        else:
+            parts.append(acting_note(hidden_tools or []))
         if role in FINISHING_ROLES:
             parts.append(ANSWER_FORMAT[domain])
     return " ".join(p for p in parts if p)

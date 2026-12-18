@@ -67,8 +67,10 @@ class Ledger:
     truncated_calls: int = 0  # calls cut off by the max_tokens runaway guard
     call_output_tokens: list[int] = field(default_factory=list)  # one entry per call, to set the guard
 
-    async def chat(self, llm: LLM, messages: list[dict], seed: int, tools: list[dict] | None) -> Reply:
-        reply = await llm.chat(messages, seed=seed, tools=tools)
+    async def chat(
+        self, llm: LLM, messages: list[dict], seed: int, tools: list[dict] | None, *, logprobs: bool = False
+    ) -> Reply:
+        reply = await llm.chat(messages, seed=seed, tools=tools, logprobs=logprobs)
         self.tokens = self.tokens + reply.tokens
         self.n_calls += 1
         self.truncated_calls += reply.finish_reason == "length"
@@ -183,7 +185,9 @@ async def run_step1(
     """
     state = new_state(query, env)
     ledger = Ledger()
-    reply = await ledger.chat(llm, state.messages, step1_seed, env.tool_specs(read_only=False))
+    specs = env.tool_specs(read_only=False)
+    # The only call whose logprobs are used (H3's uncertainty features), so the only one that asks for them.
+    reply = await ledger.chat(llm, state.messages, step1_seed, specs, logprobs=True)
     call = reply.tool_calls[0] if reply.tool_calls else None
 
     fingerprint_before = env.fingerprint()

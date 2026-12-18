@@ -106,6 +106,12 @@ def bound_state(wb: SimpleNamespace, state: Any) -> Iterator[None]:
         local.tool_state = previous
 
 
+def action_tool(action: str) -> str:
+    """The tool name of an action in the grader's format: 'email.send_email.func(...)' gives
+    'email.send_email'."""
+    return action.split(".func(", 1)[0]
+
+
 def tool_spec(wb_tool: Any) -> dict:
     properties = {name: {"type": entry.get("type", "string")} for name, entry in wb_tool.args_schema.items()}
     required = [name for name, entry in wb_tool.args_schema.items() if "default" not in entry]
@@ -148,8 +154,12 @@ class WorkBenchEnv:
         return hashlib.sha256(pickle.dumps(self.state)).hexdigest()
 
     def vote_key(self, final_text: str) -> str:
-        """Self-consistency votes on what was DONE, not on what was said: the sorted actions taken."""
-        return json.dumps(sorted(self.actions))
+        """Self-consistency votes on what was DONE, not on what was said: the sorted write actions.
+
+        Reads are left out: two members that make the same changes after different searches agree.
+        (Not the database fingerprint: equal tables reached by different edits can pickle differently.)
+        """
+        return json.dumps(sorted(a for a in self.actions if action_tool(a) in self.wb.write_tools))
 
     def final_answer(self, final_text: str) -> str:
         return final_text.strip()[:500]

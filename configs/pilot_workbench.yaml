@@ -46,4 +46,5 @@ fault_injection:
 output:
   step1: results/pilot/workbench.step1.jsonl
   episodes: results/pilot/workbench.episodes.jsonl
+  transcripts: results/pilot/workbench.transcripts.jsonl   # every agent's chat, for debugging
   retrieval_cache: null

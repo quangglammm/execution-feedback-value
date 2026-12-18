@@ -93,6 +93,19 @@ def test_copies_are_isolated_and_fingerprint_tracks_writes_only(bench):
     assert env.copy().fingerprint() == env.fingerprint()  # a copy of the written state matches it
 
 
+def test_vote_key_counts_writes_and_ignores_reads(bench):
+    """Self-consistency members agree iff they made the same changes, whatever they looked up."""
+    a, b, c = (bench.make_env(bench.queries[0]) for _ in range(3))
+    a.execute("calendar.search_events", {"query": "luis"})
+    a.execute("calendar.create_event", NEW_EVENT)
+    b.execute("email.search_emails", {"query": "zzq"})
+    b.execute("calendar.create_event", NEW_EVENT)
+    c.execute("calendar.create_event", NEW_EVENT | {"duration": "60"})
+    assert a.vote_key("") == b.vote_key("") != c.vote_key("")
+    assert bench.make_env(bench.queries[0]).vote_key("") == "[]"  # doing nothing is a vote too
+    assert "search" not in a.vote_key("")
+
+
 def test_copy_carries_the_action_history_but_not_future_actions(bench):
     env = bench.make_env(bench.queries[0])
     env.execute("calendar.create_event", NEW_EVENT)
