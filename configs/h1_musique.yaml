@@ -12,9 +12,9 @@ model:
   temperature: 0.7
   top_p: 1.0
   thinking: false
-  # max_tokens is ONLY a runaway guard. 2048 is a placeholder: set it from the MuSiQue pilot's
+  # max_tokens is ONLY a runaway guard. 4096 is a placeholder: set it from the MuSiQue pilot's
   # output lengths (< 0.5% truncated calls per arm), separately from WorkBench.
-  max_tokens: 2048
+  max_tokens: 4096
   logprobs: 5
   concurrency: 64
 

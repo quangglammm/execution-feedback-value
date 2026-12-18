@@ -11,9 +11,9 @@ model:
   temperature: 0.7
   top_p: 1.0
   thinking: false                # thinking off; turn on only for an explicit thinking ablation
-  # max_tokens is ONLY a runaway guard, not a cost knob. 2048 is a placeholder: set it from the
+  # max_tokens is ONLY a runaway guard, not a cost knob. 4096 is a placeholder: set it from the
   # pilot's output lengths so that fewer than 0.5% of calls per arm are truncated.
-  max_tokens: 2048
+  max_tokens: 4096
   logprobs: 5                    # top-5 alternatives per token, for the H3 uncertainty features
   concurrency: 64                # requests in flight; also sets how many queries are open at once
 

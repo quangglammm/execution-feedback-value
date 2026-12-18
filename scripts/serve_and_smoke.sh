@@ -26,8 +26,11 @@ if curl -sf "http://localhost:$PORT/health" >/dev/null; then
   echo "vLLM already running on :$PORT, reusing it"
 else
   # --quantization fp8     FP8 weights, as in the paper's setup (needs an H100/L40S/4090-class GPU).
-  # --max-model-len 16384  long enough for 12 tool turns with 6k-char observations; smaller = more KV cache.
-  # --enable-prefix-caching  the branches share step 1 and the prompt, and cached tokens are reported in usage.
+  # --max-model-len 32768  prompt + max_tokens must fit. WorkBench's tool specs alone are ~7.4k tokens and
+  #                        max_tokens reserves 4096, so 16384 would leave under 5k for 12 tool turns.
+  # --enable-prefix-caching  the branches share step 1 and the prompt (on by default in vLLM V1; kept explicit).
+  # --enable-prompt-tokens-details  report cache hits as usage.prompt_tokens_details.cached_tokens; without
+  #                        it `cached` is always 0. Cost counts cached tokens as input either way.
   # --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3
   #                        the parsers the vLLM recipe for Qwen3.5-9B gives (needs vLLM >= 0.17.0).
   # --default-chat-template-kwargs   thinking off by default, as in the configs (requests also send it).
@@ -35,7 +38,7 @@ else
   # --max-num-seqs 128     more than the configs' concurrency of 64, so requests do not queue on the server.
   # --seed 0               a default; every request also sends its own seed.
   vllm serve "$MODEL" \
-    --port "$PORT" --quantization fp8 --max-model-len 16384 --enable-prefix-caching \
+    --port "$PORT" --quantization fp8 --max-model-len 32768 --enable-prefix-caching --enable-prompt-tokens-details \
     --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3 \
     --default-chat-template-kwargs '{"enable_thinking": false}' --max-num-seqs 128 --seed 0 \
     >"$LOG" 2>&1 &
