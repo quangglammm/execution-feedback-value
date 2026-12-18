@@ -179,3 +179,12 @@ def test_uncertainty_block_shape_values_and_missing_indicators():
     assert np.allclose(x[1], [-1.0, 0, 0, 0, 0, 0, 1, 1, 1, 0])
     assert np.allclose(x[2], [0, 0, 0, 0, 0, 1, 1, 1, 1, 1])
     assert Step1Record  # records stay constructible without any telemetry
+
+
+def test_entity_in_context_is_missing_on_workbench():
+    """On WorkBench it measures how the probe worded a number, so it enters as missing."""
+    step1_records, _ = make_runs(n_queries=2)
+    wb = [dataclasses.replace(r, benchmark="workbench", entity_in_context=True) for r in step1_records]
+    other = [dataclasses.replace(r, entity_in_context=True) for r in step1_records]
+    assert np.allclose(uncertainty_features(wb)[:, [4, 9]], [[0, 1], [0, 1]])  # value 0, missing 1
+    assert np.allclose(uncertainty_features(other)[:, [4, 9]], [[1, 0], [1, 0]])
