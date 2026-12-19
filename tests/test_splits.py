@@ -1,0 +1,51 @@
+"""The frozen query splits: dev, control and eval never share a query, and the configs use them."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from feedback_value.h1.run import select_queries
+from feedback_value.runtime.envs.base import Query
+from scripts.make_splits import make_splits
+
+SIZES = {"workbench": {"dev": 60, "control": 100, "eval": 530}, "musique": {"dev": 100, "eval": 850}}
+USED_BY = {
+    "pilot_workbench": "workbench_dev",
+    "h1_workbench_control": "workbench_control",
+    "h1_workbench": "workbench_eval",
+    "pilot_musique": "musique_dev",
+    "h1_musique": "musique_eval",
+}
+
+
+def split(name: str) -> list[str]:
+    return json.loads(Path(f"configs/splits/{name}.json").read_text())
+
+
+@pytest.mark.parametrize("benchmark", SIZES)
+def test_frozen_splits_share_no_query(benchmark):
+    splits = {name: split(f"{benchmark}_{name}") for name in SIZES[benchmark]}
+    assert {name: len(ids) for name, ids in splits.items()} == SIZES[benchmark]
+    everything = [i for ids in splits.values() for i in ids]
+    assert len(everything) == len(set(everything))
+
+
+@pytest.mark.parametrize("config, name", USED_BY.items())
+def test_each_config_runs_exactly_its_split(config, name):
+    cfg = yaml.safe_load(Path(f"configs/{config}.yaml").read_text())
+    ids = split(name)
+    data = [Query(i, "", "") for i in sorted([*ids, "some-other-query"])]
+    assert [q.id for q in select_queries(data, cfg)] == ids
+
+
+def test_make_splits_keeps_the_smoke_queries_in_dev():
+    queries = [Query(f"q{i}", "", "") for i in range(50)]
+    splits = make_splits(queries, {"dev": 10, "control": 5, "eval": None})
+    assert [len(splits[s]) for s in ("dev", "control", "eval")] == [10, 5, 35]
+    assert len({i for ids in splits.values() for i in ids}) == 50
+    smoke = select_queries(queries, {"query_seed": 7, "limit": 4})  # what the smoke configs ask for
+    assert [q.id for q in smoke] == splits["dev"][:4]

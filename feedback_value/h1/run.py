@@ -84,6 +84,8 @@ def build_llm(model_cfg: dict) -> OpenAICompatLLM:
         base_url=model_cfg.get("base_url"),
         temperature=model_cfg.get("temperature", 0.7),
         top_p=model_cfg.get("top_p", 1.0),
+        top_k=model_cfg.get("top_k"),
+        presence_penalty=model_cfg.get("presence_penalty", 0.0),
         max_tokens=model_cfg.get("max_tokens", 2048),
         thinking=model_cfg.get("thinking", False),
         logprobs=model_cfg.get("logprobs", 0),
@@ -113,6 +115,11 @@ class Run:
     @property
     def episodes_path(self) -> str:
         return self.cfg["output"]["episodes"]
+
+    @property
+    def transcripts_path(self) -> str | None:
+        """Optional: every agent's chat, for debugging (smoke and pilot; large for a full run)."""
+        return self.cfg["output"].get("transcripts")
 
 
 def episode_key(e: records.EpisodeRecord) -> EpisodeKey:
@@ -170,6 +177,7 @@ async def run_branch_group(run: Run, query: Query, step1_seed: int) -> None:
                 benchmark=run.benchmark.name,
                 max_tool_chars=max_chars,
                 inject_fault=query.id in run.fault_ids,
+                probe=run.cfg.get("telemetry", {}).get("probe", True),
             )
             records.append(run.step1_path, step1)
     except Exception as e:
@@ -186,6 +194,7 @@ async def run_branch_group(run: Run, query: Query, step1_seed: int) -> None:
                 query=query,
                 benchmark=run.benchmark.name,
                 step1=step1,
+                transcripts=run.transcripts_path,
             )
             records.append(run.episodes_path, ep)
         except Exception as e:
@@ -215,6 +224,7 @@ async def run_native_group(run: Run, query: Query) -> None:
                 query=query,
                 benchmark=run.benchmark.name,
                 step1=None,
+                transcripts=run.transcripts_path,
             )
             records.append(run.episodes_path, ep)
         except Exception as e:
@@ -250,7 +260,12 @@ def main() -> None:
     cfg = yaml.safe_load(Path(parser.parse_args().config).read_text())
     benchmark = build_benchmark(cfg)
     print(f"{benchmark.name}: {len(benchmark.queries)} queries -> {cfg['output']['episodes']}")
-    asyncio.run(run_h1(cfg, benchmark, build_llm(cfg["model"])))
+    llm = build_llm(cfg["model"])
+    asyncio.run(run_h1(cfg, benchmark, llm))
+    print(
+        f"{len(llm.retry_errors)} retried attempts"
+        + (f", e.g. {llm.retry_errors[:2]}" if llm.retry_errors else "")
+    )
 
 
 if __name__ == "__main__":

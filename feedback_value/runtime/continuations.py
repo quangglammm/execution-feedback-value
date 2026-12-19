@@ -14,17 +14,19 @@ Design choices that matter for the comparison:
 from __future__ import annotations
 
 import asyncio
+import json
 import random
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from feedback_value.records import CANDIDATES, EpisodeRecord, Step1Record, Tokens
 from feedback_value.runtime.agent import Ledger, State, run_agent
 from feedback_value.runtime.envs.base import Env, Query
 from feedback_value.runtime.llm import LLM
-from feedback_value.runtime.prompts import system_prompt
+from feedback_value.runtime.prompts import acting_note, system_prompt
 
 REVISE_MESSAGE = "Review your work above and give your final answer."
 SEED_STRIDE = 10_000  # each agent in an episode gets its own request seed: seed + STRIDE * agent_number
@@ -51,6 +53,8 @@ class Episode:
     env: Env  # the environment the answer is scored against
     forks: list[Env]  # every environment the episode used (several only for self-consistency)
     ledger: Ledger = field(default_factory=Ledger)
+    chats: list[dict] = field(default_factory=list)  # every agent's full chat, for the transcript file
+    votes: dict | None = None  # self-consistency only: every member's vote key and the winner
 
 
 # ------------------------------------------------------------------ helpers shared by candidates
@@ -64,6 +68,7 @@ class Team:
         self.seed = seed
         self.params = params
         self.ledger = Ledger()
+        self.chats: list[dict] = []  # {"agent": role, "messages": [...]}, in starting order
         self._agents_started = 0
 
     def _next_seed(self) -> int:
@@ -74,24 +79,33 @@ class Team:
     async def solve(self, state: State, *, extra: str = "", revise_finished: bool = True) -> str:
         """Let the solver (whose chat is in state.messages) carry on, optionally after a new message.
 
+        `extra` is always something other agents wrote, so it comes with a note on the tools they
+        could not see.
+
         A solver that already answered is asked to review and answer again, unless
         `revise_finished` is False, in which case its answer stands and costs nothing.
         """
         if state.finished and not extra:
             if not revise_finished:
                 return state.messages[-1]["content"] or ""
-            extra = REVISE_MESSAGE
-        if extra:
-            state.messages.append({"role": "user", "content": extra})
-        return await self._run(state.messages, state.env, read_only=False)
+            state.messages.append({"role": "user", "content": REVISE_MESSAGE})
+        elif extra:
+            note = acting_note(hidden_tools(state.env))
+            state.messages.append({"role": "user", "content": f"{extra}\n\n{note}" if note else extra})
+        return await self._run("Solver", state.messages, state.env, read_only=False)
 
     async def helper(self, role: str, user: str, env: Env, *, read_only: bool = True, **fmt: object) -> str:
         """A fresh agent with its own short chat (planner, verifier, critic, ...)."""
-        system = system_prompt(env.domain, env.preamble, role, read_only=read_only, **fmt)
+        system = system_prompt(
+            env.domain, env.preamble, role, read_only=read_only, hidden_tools=hidden_tools(env), **fmt
+        )
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-        return await self._run(messages, env, read_only=read_only)
+        return await self._run(role, messages, env, read_only=read_only)
 
-    async def _run(self, messages: list[dict], env: Env, *, read_only: bool) -> str:
+    async def _run(self, role: str, messages: list[dict], env: Env, *, read_only: bool) -> str:
+        # run_agent extends `messages` in place, so a solver called again is still the same one chat.
+        if not any(chat["messages"] is messages for chat in self.chats):
+            self.chats.append({"agent": role, "messages": messages})
         return await run_agent(
             self.llm,
             self.ledger,
@@ -104,7 +118,14 @@ class Team:
         )
 
     def episode(self, text: str, state: State, forks: list[Env] | None = None) -> Episode:
-        return Episode(text, state.env, forks or [state.env], self.ledger)
+        return Episode(text, state.env, forks or [state.env], self.ledger, self.chats)
+
+
+def hidden_tools(env: Env) -> list[str]:
+    """Names of the tools the acting agent has and a read-only helper does not (WorkBench's writes)."""
+    visible = {t["function"]["name"] for t in env.tool_specs(read_only=True)}
+    every = [t["function"]["name"] for t in env.tool_specs(read_only=False)]
+    return [name for name in every if name not in visible]
 
 
 def problem(state: State, *sections: str) -> str:
@@ -113,8 +134,12 @@ def problem(state: State, *sections: str) -> str:
     return "\n\n".join(s for s in (question, *sections) if s)
 
 
-def render_trajectory(messages: list[dict]) -> str:
-    """The chat after the question, as readable text for a helper."""
+def render_trajectory(messages: list[dict], *, hide_messages: bool = False) -> str:
+    """The chat after the question, as readable text for a helper.
+
+    With `hide_messages`, what others wrote to the agent is replaced by a neutral marker, which
+    still shows where one attempt ends and the next begins.
+    """
     lines = []
     for msg in messages[2:]:
         if msg["role"] == "assistant":
@@ -124,6 +149,8 @@ def render_trajectory(messages: list[dict]) -> str:
                 lines.append(f"Tool call: {call['function']['name']}({call['function']['arguments']})")
         elif msg["role"] == "tool":
             lines.append(f"Tool result: {msg['content']}")
+        elif hide_messages:
+            lines.append("[The agent was asked to continue]")
         else:
             lines.append(f"[Message to the agent] {msg['content']}")
     return "\n".join(lines)
@@ -134,9 +161,9 @@ def progress(state: State) -> str:
     if not state.started:
         return ""
     return (
-        "Progress so far (the first agent's work on this task). Its tool calls have already been executed "
-        "and the environment reflects them; do not repeat actions that change data:\n"
-        + render_trajectory(state.messages)
+        "Progress so far (the first agent's work on this task). The tool calls listed here have already "
+        "been executed; do not repeat the ones that change data. Nothing else has been done: an action "
+        "that is only planned or proposed still has to be carried out.\n" + render_trajectory(state.messages)
     )
 
 
@@ -173,8 +200,11 @@ async def sc(state: State, llm: LLM, seed: int, params: Params) -> Episode:
     team = Team(llm, seed, params)
     members = [state.copy() for _ in range(params.sc_m)]
     texts = await asyncio.gather(*(team.solve(m) for m in members))
-    winner = majority_index([m.env.vote_key(t) for m, t in zip(members, texts, strict=True)])
-    return team.episode(texts[winner], members[winner], forks=[m.env for m in members])
+    keys = [m.env.vote_key(t) for m, t in zip(members, texts, strict=True)]
+    winner = majority_index(keys)
+    episode = team.episode(texts[winner], members[winner], forks=[m.env for m in members])
+    episode.votes = {"sc_vote_keys": keys, "sc_winner": winner}  # to tell a real majority from a tie-break
+    return episode
 
 
 async def planner_executor(state: State, llm: LLM, seed: int, params: Params) -> Episode:
@@ -204,7 +234,9 @@ async def verifier(state: State, llm: LLM, seed: int, params: Params) -> Episode
         text = await team.solve(state)
 
     for _ in range(loops):
-        attempt = "Latest attempt:\n" + render_trajectory(state.messages)
+        # Earlier reviews are hidden: a verifier that saw an old "VERDICT: FAIL" judged that review
+        # instead of the attempt, and failed work it called correct (MuSiQue smoke, 2026-12-18).
+        attempt = "Latest attempt:\n" + render_trajectory(state.messages, hide_messages=True)
         review = await team.helper("Verifier", problem(state, attempt), state.env)
         if not verdict_is_fail(review):
             break
@@ -329,16 +361,20 @@ async def run_episode(
     query: Query,
     benchmark: str,
     step1: Step1Record | None,
+    transcripts: str | Path | None = None,
 ) -> EpisodeRecord:
     """Run one candidate from `start` and score it. `start` itself is never modified.
 
     Branched arm: `start` is s1 and `step1` is its record, so the episode's tokens include the
     shared step-1 tokens (a fair total next to a native episode that paid for its own step 1).
     Native arm: `start` is a fresh state and `step1` is None.
+
+    With `transcripts`, every agent's chat is appended to that JSONL file. It is for reading what
+    went wrong; the analysis never uses it, so it is not part of the record.
     """
     episode = await CANDIDATE_FUNCTIONS[candidate](start.copy(), llm, seed, params)
     tokens = episode.ledger.tokens + (step1.tokens if step1 else Tokens())
-    return EpisodeRecord(
+    record = EpisodeRecord(
         benchmark=benchmark,
         query_id=query.id,
         arm="branch" if step1 else "native",
@@ -348,8 +384,20 @@ async def run_episode(
         correct=episode.env.is_correct(episode.final_text),
         tokens=tokens,
         n_calls=episode.ledger.n_calls + (1 if step1 else 0),
-        truncated_calls=episode.ledger.truncated_calls,
+        truncated_calls=episode.ledger.truncated_calls + (1 if step1 and step1.truncated else 0),
+        call_output_tokens=([step1.tokens.output] if step1 else []) + episode.ledger.call_output_tokens,
         fault_injected=bool(step1 and step1.fault_injected),
         answer=episode.env.final_answer(episode.final_text),
-        extra=episode.env.extra(episode.forks),
+        extra=episode.env.extra(episode.final_text, episode.forks) | (episode.votes or {}),
     )
+    if transcripts:
+        save_transcript(transcripts, record, episode.chats)
+    return record
+
+
+def save_transcript(path: str | Path, record: EpisodeRecord, chats: list[dict]) -> None:
+    """One line per episode: which episode it was, whether it was correct, and every agent's chat."""
+    keys = ("query_id", "arm", "candidate", "seed", "step1_seed", "correct")
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with Path(path).open("a") as f:
+        f.write(json.dumps({k: getattr(record, k) for k in keys} | {"chats": chats}) + "\n")

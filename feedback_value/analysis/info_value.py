@@ -3,8 +3,13 @@
     Delta_info = mean over queries of  acc[q, pi_CL's choice] - acc[q, pi_OL's choice]
 
 Both policies choose among the same branched continuations; the only difference is that
-pi_CL also sees step 1. Each is tuned to spend B* tokens (the unconstrained query-only
-router's spend), and a gain only counts if pi_OL spent at least as much as pi_CL.
+pi_CL also sees step 1. Both get the same token allowance B* (the unconstrained query-only
+router's spend), and a gain only counts if pi_CL really stayed within it.
+
+Why the allowance and not pi_OL's own spend: pi_OL may spend up to B* too, but often finds that a
+cheap fixed arm is its best use of it. When that arm is `alone`, the cheapest one, any escalation
+costs more, so "pi_OL must spend at least as much" would reject every possible gain. pi_OL turning
+tokens down is not pi_CL buying its gain. What pi_CL spent beyond pi_OL is always reported.
 
 Every number here comes from out-of-fold choices: the policy that picks for query q was
 trained on queries in other folds only.
@@ -18,7 +23,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from feedback_value.analysis.bootstrap import bootstrap_mean
-from feedback_value.analysis.cv import assign_folds, per_query_mean
+from feedback_value.analysis.cv import assign_folds, group_per_query, per_query_mean
 from feedback_value.analysis.outcomes import Outcomes
 from feedback_value.analysis.policies import fit_router, realized, unconstrained_spend
 
@@ -30,6 +35,9 @@ class Settings:
     n_inner: int = 3
     n_boot: int = 2000
     seed: int = 0
+    # pi_CL is tuned to (1 - headroom) * B*. Spend on new queries misses its target by a percent or two
+    # either way, so tuning to B* exactly would break the spend rule half of the time.
+    headroom: float = 0.03
 
 
 @dataclass
@@ -82,12 +90,18 @@ class InfoValue:
     acc_cl: np.ndarray
     cost_ol: np.ndarray
     cost_cl: np.ndarray
+    allowance: np.ndarray  # per query: B* of the fold it was tested in
     delta: dict  # bootstrap summary of acc_cl - acc_ol
 
     @property
-    def one_way_ok(self) -> bool:
-        """True if the baseline (pi_OL) spent at least as much as pi_CL, so a gain is not bought."""
-        return bool(self.cost_ol.mean() >= self.cost_cl.mean())
+    def spend_ok(self) -> bool:
+        """True if pi_CL stayed within the allowance both policies had, so a gain is not bought."""
+        return bool(self.cost_cl.mean() <= self.allowance.mean())
+
+    @property
+    def extra_spend(self) -> float:
+        """How much more pi_CL spent than pi_OL really did, as a share of pi_OL's spend (reported only)."""
+        return float(self.cost_cl.mean() / self.cost_ol.mean() - 1)
 
 
 def measure_info_value(
@@ -103,12 +117,15 @@ def measure_info_value(
     folds = assign_folds(outcomes.query_ids, s.n_folds, s.seed)
     budgets = fold_budgets(outcomes, x_ol, folds, s)
     ol = run_router(outcomes, x_ol, folds, budgets, s)
-    cl = run_router(outcomes, x_cl, folds, budgets, s)
+    cl_budgets = {f: (1 - s.headroom) * b for f, b in budgets.items()}
+    cl = run_router(outcomes, x_cl, folds, cl_budgets, s)
 
     ids, acc_ol, cost_ol = realized_per_query(outcomes, ol.choice)
     _, acc_cl, cost_cl = realized_per_query(outcomes, cl.choice)
-    delta = bootstrap_mean(acc_cl - acc_ol, s.n_boot, s.seed)
-    return InfoValue(folds, budgets, ol, cl, ids, acc_ol, acc_cl, cost_ol, cost_cl, delta)
+    _, allowance = per_query_mean(np.array([budgets[int(f)] for f in folds]), outcomes.query_ids)
+    groups = group_per_query(outcomes.query_ids, outcomes.groups)
+    delta = bootstrap_mean(acc_cl - acc_ol, s.n_boot, s.seed, groups)
+    return InfoValue(folds, budgets, ol, cl, ids, acc_ol, acc_cl, cost_ol, cost_cl, allowance, delta)
 
 
 def measure_closed_loop_gap(
@@ -135,11 +152,12 @@ def measure_closed_loop_gap(
 
     both, in_cl, in_native = np.intersect1d(result.query_ids, ids, return_indices=True)
     diff = result.acc_cl[in_cl] - acc_native[in_native]
+    groups = group_per_query(branch.query_ids, branch.groups)[in_cl]
     return {
-        **bootstrap_mean(diff, s.n_boot, s.seed),
+        **bootstrap_mean(diff, s.n_boot, s.seed, groups),
         "acc_native_router": float(acc_native[in_native].mean()),
         "spend_native_router": float(cost_native[in_native].mean()),
         "spend_cl": float(result.cost_cl[in_cl].mean()),
-        "one_way_ok": bool(cost_native[in_native].mean() >= result.cost_cl[in_cl].mean()),
+        "spend_ok": bool(result.cost_cl[in_cl].mean() <= result.allowance[in_cl].mean()),
         "n_queries": int(len(both)),
     }

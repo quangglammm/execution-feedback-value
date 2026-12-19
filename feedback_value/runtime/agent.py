@@ -23,6 +23,7 @@ from feedback_value.runtime.envs.base import Env, Query, ToolOutcome
 from feedback_value.runtime.faults import FAULT_MESSAGE
 from feedback_value.runtime.llm import LLM, Reply, ToolCall
 from feedback_value.runtime.prompts import system_prompt
+from feedback_value.runtime.telemetry import count_hedges, entity_in_context, run_probe
 
 TURN_CAP_MESSAGE = "You have used all your tool calls. Give your final answer now, without calling any tool."
 STEP1_CALL_ID = "call_step1"  # fixed, so a rebuilt s1 is byte-identical to the original
@@ -64,12 +65,16 @@ class Ledger:
     tokens: Tokens = field(default_factory=Tokens)
     n_calls: int = 0
     truncated_calls: int = 0  # calls cut off by the max_tokens runaway guard
+    call_output_tokens: list[int] = field(default_factory=list)  # one entry per call, to set the guard
 
-    async def chat(self, llm: LLM, messages: list[dict], seed: int, tools: list[dict] | None) -> Reply:
-        reply = await llm.chat(messages, seed=seed, tools=tools)
+    async def chat(
+        self, llm: LLM, messages: list[dict], seed: int, tools: list[dict] | None, *, logprobs: bool = False
+    ) -> Reply:
+        reply = await llm.chat(messages, seed=seed, tools=tools, logprobs=logprobs)
         self.tokens = self.tokens + reply.tokens
         self.n_calls += 1
         self.truncated_calls += reply.finish_reason == "length"
+        self.call_output_tokens.append(reply.tokens.output)
         return reply
 
 
@@ -166,16 +171,23 @@ async def run_step1(
     benchmark: str,
     max_tool_chars: int,
     inject_fault: bool = False,
+    probe: bool = True,
 ) -> tuple[Step1Record, State]:
     """Run the shared first step and return its record and the state s1 to branch from.
 
     Step 1 is ONE model call. If it makes several tool calls we keep only the first, so that
     "the first tool call" and "its observation" are well defined. With `inject_fault` (the
     positive control) the call is not executed: the observation is a recoverable error.
+
+    With `probe`, one extra side call asks the model for its hop-1 entity and confidence on a copy
+    of the step-1 chat (see runtime/telemetry.py). It never touches s1, and its tokens go on the
+    record as `probe_tokens`, not into `tokens`.
     """
     state = new_state(query, env)
     ledger = Ledger()
-    reply = await ledger.chat(llm, state.messages, step1_seed, env.tool_specs(read_only=False))
+    specs = env.tool_specs(read_only=False)
+    # The only call whose logprobs are used (H3's uncertainty features), so the only one that asks for them.
+    reply = await ledger.chat(llm, state.messages, step1_seed, specs, logprobs=True)
     call = reply.tool_calls[0] if reply.tool_calls else None
 
     fingerprint_before = env.fingerprint()
@@ -191,6 +203,10 @@ async def run_step1(
         "state_changed": env.fingerprint() != fingerprint_before,
         "empty_result": outcome is not None and outcome.empty,
     }
+    hedge_count, hedge_rate = count_hedges(reply.text)
+    probe_ledger = Ledger()
+    probed = await run_probe(llm, probe_ledger, state.messages, step1_seed) if probe else None
+    entity = probed.entity if probed else None
     record = Step1Record(
         benchmark=benchmark,
         query_id=query.id,
@@ -205,6 +221,15 @@ async def run_step1(
         fault_injected=inject_fault and call is not None,
         logprob_mean=reply.logprob_mean,
         entropy_mean=reply.entropy_mean,
+        verbalized_confidence=probed.confidence if probed else None,
+        hedge_count=hedge_count,
+        hedge_rate=hedge_rate,
+        hop1_entity=entity,
+        entity_in_context=entity_in_context(entity, outcome.text if outcome else None),
+        probe_tokens=probed.tokens if probed else None,
+        truncated=reply.finish_reason == "length",
+        probe_truncated=bool(probe_ledger.truncated_calls),
+        group=query.group,
     )
     return record, state
 

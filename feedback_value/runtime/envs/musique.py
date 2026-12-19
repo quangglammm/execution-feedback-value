@@ -1,8 +1,9 @@
 """MuSiQue with a CLOSED POOL retriever.
 
-The search tool only searches the question's own 20 paragraphs (the supporting ones plus
-MuSiQue's distractors), with a hand-written BM25. There is no model and no randomness in
-retrieval, so any difference between two arms comes from the agents, not from the retriever:
+The search tool only searches the question's own paragraph pool (the supporting ones plus
+MuSiQue's distractors; 20 paragraphs for all but 16 dev questions), with a hand-written BM25.
+There is no model and no randomness in retrieval, so any difference between two arms comes from
+the agents, not from the retriever:
 
   * the index is built once per question and never changes; `index_hash` fingerprints all of it
     (pools, tokenizer, parameters) so the hash can go in the pre-registration;
@@ -151,11 +152,25 @@ def exact_match(prediction: str, golds: list[str]) -> bool:
     return normalize_answer(prediction) in {normalize_answer(g) for g in golds}
 
 
+def contains_gold(prediction: str, golds: list[str]) -> bool:
+    """Looser than exact match: a gold answer appears in the prediction as whole words.
+
+    Reported beside exact match, never instead of it: the gap shows how many answers were right
+    but worded with something extra.
+    """
+    padded = f" {normalize_answer(prediction)} "
+    return any(f" {normalize_answer(g)} " in padded for g in golds)
+
+
 def extract_answer(text: str) -> str:
-    """The text after the last 'The answer is'; if the model did not use it, the last line."""
+    """The text after the last 'The answer is'; if the model did not use it, the last line.
+
+    Empty ones are skipped: a reply cut off right after "The answer is " keeps the answer it gave before.
+    """
     found = re.findall(r"the answer is[:\s]*([^\n]+)", text, re.IGNORECASE)
     if found:
-        return found[-1].strip().rstrip(".")
+        answers = [a.strip().rstrip(".") for a in found]
+        return next((a for a in reversed(answers) if a), "")
     lines = text.strip().splitlines()
     return lines[-1].strip() if lines else ""
 
@@ -203,15 +218,21 @@ class MusiqueEnv:
     def final_answer(self, final_text: str) -> str:
         return extract_answer(final_text)
 
-    def is_correct(self, final_text: str) -> bool:
-        golds = [self.query.gold, *self.query.meta["aliases"]]
-        return exact_match(extract_answer(final_text), golds)
+    def golds(self) -> list[str]:
+        return [self.query.gold, *self.query.meta["aliases"]]
 
-    def extra(self, forks: list[Env]) -> dict:
-        """recall@k: the share of the question's supporting paragraphs the episode retrieved at any point."""
+    def is_correct(self, final_text: str) -> bool:
+        return exact_match(extract_answer(final_text), self.golds())
+
+    def extra(self, final_text: str, forks: list[Env]) -> dict:
+        """recall@k: the share of the question's supporting paragraphs the episode retrieved at any point.
+        contains_gold: the looser score, as a check on exact match."""
         seen = set().union(*(f.retrieved for f in forks))  # type: ignore[attr-defined]
         supporting = set(self.query.meta["supporting"])
-        return {"recall_at_k": len(seen & supporting) / len(supporting) if supporting else None}
+        return {
+            "recall_at_k": len(seen & supporting) / len(supporting) if supporting else None,
+            "contains_gold": contains_gold(extract_answer(final_text), self.golds()),
+        }
 
 
 # ------------------------------------------------------------------ loading
@@ -219,7 +240,7 @@ class MusiqueEnv:
 
 def load_pools(path: str | Path) -> tuple[list[Query], dict[str, list[Paragraph]]]:
     """Read a MuSiQue JSONL file. Unanswerable questions are dropped."""
-    queries, pools = [], {}
+    queries, pools, facts = [], {}, {}
     for line in Path(path).read_text().splitlines():
         if not line.strip():
             continue
@@ -233,7 +254,31 @@ def load_pools(path: str | Path) -> tuple[list[Query], dict[str, list[Paragraph]
             "supporting": [int(p["idx"]) for p in row["paragraphs"] if p.get("is_supporting")],
         }
         queries.append(Query(qid, row["question"], str(row["answer"]), meta))
+        facts[qid] = [hop["id"] for hop in row.get("question_decomposition") or []]
+    groups = link_by_shared_facts(facts)
+    for q in queries:
+        q.group = groups[q.id]
     return queries, pools
+
+
+def link_by_shared_facts(facts: dict[str, list]) -> dict[str, str]:
+    """Group questions that are connected through shared single-hop facts: query id -> group name.
+
+    MuSiQue builds its questions by composing single-hop ones and reuses them (one fact is in 48 dev
+    questions), so connected questions are not independent evidence. The name is the group's first id.
+    """
+    group = {qid: qid for qid in facts}
+    members = {qid: [qid] for qid in facts}
+    first_with: dict = {}
+    for qid, hops in facts.items():
+        for hop in hops:
+            other = group[first_with.setdefault(hop, qid)]
+            mine = group[qid]
+            if other != mine:  # merge the two groups
+                for m in members[mine]:
+                    group[m] = other
+                members[other] += members.pop(mine)
+    return {m: min(ids) for ids in members.values() for m in ids}
 
 
 def load(queries: list[Query], pools: dict[str, list[Paragraph]], cache_path: str | Path) -> Benchmark:

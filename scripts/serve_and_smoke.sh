@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# On the rented GPU box: serve Qwen3.5-9B with vLLM, run one stage of M0, tar results/.
+#
+#   bash scripts/serve_and_smoke.sh smoke [N]   # smoke test, N queries per benchmark (default 10)
+#   bash scripts/serve_and_smoke.sh pilot       # M0 pilot on both benchmarks + pilot report
+#   bash scripts/serve_and_smoke.sh control     # fault-injection positive control + its analysis
+#
+# Run the stages in this order and send back each tarball.
+#
+# Idempotent: reuses a server that is already up, and never kills one it did not start. Needs
+# `uv sync --group workbench --group data`, data/workbench and data/musique (see docs/data.md) and
+# `pip install "vllm>=0.17"` (or the vLLM docker image). Flags follow the vLLM recipe for
+# Qwen3.5-9B (recipes.vllm.ai/Qwen/Qwen3.5-9B), plus FP8 and prefix caching.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+STAGE="${1:-smoke}"
+N="${2:-10}"
+MODEL="Qwen/Qwen3.5-9B"
+PORT=8000
+LOG="results/vllm.log"
+mkdir -p results
+
+started_server=""
+if curl -sf "http://localhost:$PORT/health" >/dev/null; then
+  echo "vLLM already running on :$PORT, reusing it"
+else
+  # --quantization fp8     FP8 weights, as in the paper's setup (needs an H100/L40S/4090-class GPU).
+  # --max-model-len 32768  prompt + max_tokens must fit. WorkBench's tool specs alone are ~7.4k tokens and
+  #                        max_tokens reserves 4096, so 16384 would leave under 5k for 12 tool turns.
+  # --enable-prefix-caching  the branches share step 1 and the prompt (on by default in vLLM V1; kept explicit).
+  # --enable-prompt-tokens-details  report cache hits as usage.prompt_tokens_details.cached_tokens; without
+  #                        it `cached` is always 0. Cost counts cached tokens as input either way.
+  # --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3
+  #                        the parsers the vLLM recipe for Qwen3.5-9B gives (needs vLLM >= 0.17.0).
+  # --default-chat-template-kwargs   thinking off by default, as in the configs (requests also send it).
+  # If startup fails with "assert num_cache_lines >= batch", lower --max-cudagraph-capture-size (recipe note).
+  # --max-num-seqs 128     more than the configs' concurrency of 64, so requests do not queue on the server.
+  # --seed 0               a default; every request also sends its own seed.
+  vllm serve "$MODEL" \
+    --port "$PORT" --quantization fp8 --max-model-len 32768 --enable-prefix-caching --enable-prompt-tokens-details \
+    --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3 \
+    --default-chat-template-kwargs '{"enable_thinking": false}' --max-num-seqs 128 --seed 0 \
+    >"$LOG" 2>&1 &
+  started_server=$!
+  trap '[ -n "$started_server" ] && kill "$started_server" 2>/dev/null || true' EXIT
+fi
+
+echo "waiting for the server (up to 20 min: first start downloads and compiles)..."
+for _ in $(seq 1 240); do
+  curl -sf "http://localhost:$PORT/health" >/dev/null && break
+  if [ -n "$started_server" ] && ! kill -0 "$started_server" 2>/dev/null; then
+    echo "vLLM exited; last log lines:"; tail -20 "$LOG"; exit 1
+  fi
+  sleep 5
+done
+curl -sf "http://localhost:$PORT/health" >/dev/null || { echo "server never became healthy"; exit 1; }
+
+status=0
+case "$STAGE" in
+  smoke)
+    for bench in workbench musique; do
+      uv run python scripts/smoke.py --config "configs/smoke_$bench.yaml" -n "$N" || status=1
+    done ;;
+  pilot)
+    for bench in workbench musique; do
+      uv run python -m feedback_value.h1.run --config "configs/pilot_$bench.yaml" || status=1
+      uv run python scripts/pilot_report.py --max-tokens 4096 \
+        --step1 "results/pilot/$bench.step1.jsonl" --episodes "results/pilot/$bench.episodes.jsonl" \
+        --out "results/pilot/$bench.report.json" || status=1
+    done ;;
+  control)
+    uv run python -m feedback_value.h1.run --config configs/h1_workbench_control.yaml || status=1
+    # No main H1 run exists yet, so the control files stand in for both; read the "control" section.
+    c=results/h1/workbench_control
+    uv run python -m feedback_value.h1.analyze --step1 $c.step1.jsonl --episodes $c.episodes.jsonl \
+      --control-step1 $c.step1.jsonl --control-episodes $c.episodes.jsonl --out $c.json || status=1 ;;
+  *) echo "unknown stage $STAGE (smoke | pilot | control)"; exit 2 ;;
+esac
+
+tar czf "results-$(date +%Y%m%d-%H%M%S).tar.gz" results/
+echo "wrote the tarball above; $STAGE status: $([ $status -eq 0 ] && echo PASSED || echo FAILED)"
+exit $status

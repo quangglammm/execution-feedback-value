@@ -1,0 +1,48 @@
+# M0 pilot on WorkBench: ~60 dev queries, candidates alone / sc / verifier, R = 2, branch arm only.
+# Run:    uv run python -m feedback_value.h1.run --config configs/pilot_workbench.yaml
+# Report: uv run python scripts/pilot_report.py --step1 results/pilot/workbench.step1.jsonl \
+#             --episodes results/pilot/workbench.episodes.jsonl --out results/pilot/workbench.report.json
+# The pilot's records are separate from H1's (results/pilot/ vs results/h1/) and are never evaluated.
+benchmark: workbench
+data_path: data/workbench/data/processed/tasks_and_outcomes
+query_ids_file: configs/splits/workbench_dev.json   # frozen, 60 queries, none of them in the H1 runs
+
+model:
+  name: Qwen/Qwen3.5-9B          # FP8 weights, served by vLLM (OpenAI-compatible endpoint)
+  base_url: http://localhost:8000/v1
+  temperature: 0.7
+  top_p: 0.8                     # with top_k and presence_penalty: the model card's non-thinking settings
+  top_k: 20
+  presence_penalty: 1.5          # against endless repetition (runaway calls in the MuSiQue smoke test)
+  thinking: false
+  # Pilot guard: deliberately generous, so truncation does not censor the call lengths that
+  # scripts/pilot_report.py uses to suggest the real guard.
+  max_tokens: 4096
+  logprobs: 5
+  concurrency: 64
+
+seeds: 2              # R = 2
+step1_seeds: 1
+native_seeds: 0
+arms: [branch]        # native off
+candidates: [alone, sc, verifier]
+candidate_params:
+  sc_m: 3
+  verifier_loops: 2
+  debate_rounds: 2
+  max_subtasks: 3
+  dag_nodes: 4
+  dag_edges: 2
+  dag_seed: 0
+max_turns: 12
+max_tool_chars: 2000
+
+fault_injection:
+  n_queries: 0
+  fraction: 0.5
+
+output:
+  step1: results/pilot/workbench.step1.jsonl
+  episodes: results/pilot/workbench.episodes.jsonl
+  transcripts: results/pilot/workbench.transcripts.jsonl   # every agent's chat, for debugging
+  retrieval_cache: null

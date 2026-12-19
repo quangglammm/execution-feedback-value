@@ -22,7 +22,9 @@ from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-SCHEMA = 1
+# 2: soft step-1 telemetry on Step1Record. 3: `group` on Step1Record.
+# Older lines still read; the fields they lack default to None.
+SCHEMA = 3
 
 CANDIDATES = (
     "alone",
@@ -84,8 +86,24 @@ class Step1Record:
     flags: dict[str, bool]  # tool_error, state_changed, empty_result
     tokens: Tokens
     fault_injected: bool = False  # positive control: observation replaced by a recoverable error
-    logprob_mean: float | None = None  # single-pass uncertainty (used by H3)
+    # Single-pass uncertainty over the generated tokens of the step-1 call (used by H3).
+    logprob_mean: float | None = None
     entropy_mean: float | None = None
+    # Soft telemetry (H3), schema 2; all causal (step 1 only). See runtime/telemetry.py.
+    verbalized_confidence: float | None = None  # 0-1, from the probe
+    hedge_count: int | None = None  # hedge expressions in `thought`
+    hedge_rate: float | None = None  # hedges per word of `thought`
+    hop1_entity: str | None = None  # entity the agent says step 1 found, from the probe
+    entity_in_context: bool | None = None  # hop1_entity appears in `observation`
+    # Cost of the probe call. NOT in `tokens` or in any episode's tokens: a policy that uses
+    # probe-derived features (verbalized_confidence, hop1_entity, entity_in_context) must be
+    # charged this when budgets are matched. None = no probe was run.
+    probe_tokens: Tokens | None = None
+    truncated: bool = False  # the step-1 call hit the max_tokens runaway guard
+    probe_truncated: bool = False
+    # Queries that are not independent of each other share a group (WorkBench: the task template; MuSiQue:
+    # questions linked by a shared single-hop fact). The bootstrap resamples groups. None = its own group.
+    group: str | None = None
     schema: int = SCHEMA
 
 
@@ -100,7 +118,8 @@ class EpisodeRecord:
     correct: bool
     tokens: Tokens  # whole episode, step 1 included
     n_calls: int = 0
-    truncated_calls: int = 0  # calls that hit the max_tokens runaway guard
+    truncated_calls: int = 0  # calls that hit the max_tokens runaway guard (step 1 included)
+    call_output_tokens: list[int] = field(default_factory=list)  # per call, step 1 first; sets the guard
     fault_injected: bool = False
     answer: str | None = None
     extra: dict = field(default_factory=dict)  # e.g. {"recall_at_k": 0.5} on MuSiQue
@@ -113,6 +132,8 @@ class EpisodeRecord:
 def _to_json(record: Step1Record | EpisodeRecord) -> str:
     d = asdict(record)
     d["tokens"] = record.tokens.to_dict()
+    if d.get("probe_tokens") is not None:
+        d["probe_tokens"] = record.probe_tokens.to_dict()
     return json.dumps(d, sort_keys=True)
 
 
@@ -132,6 +153,8 @@ def _read(path: str | Path, cls):
             if line.strip():
                 d = json.loads(line)
                 d["tokens"] = Tokens.from_dict(d["tokens"])
+                if d.get("probe_tokens") is not None:
+                    d["probe_tokens"] = Tokens.from_dict(d["probe_tokens"])
                 yield cls(**d)
 
 

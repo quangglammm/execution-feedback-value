@@ -45,7 +45,9 @@ class Reply:
 
 
 class LLM(Protocol):
-    async def chat(self, messages: list[dict], *, seed: int, tools: list[dict] | None = None) -> Reply: ...
+    async def chat(
+        self, messages: list[dict], *, seed: int, tools: list[dict] | None = None, logprobs: bool = False
+    ) -> Reply: ...
 
 
 # ------------------------------------------------------------------ real model
@@ -62,9 +64,11 @@ class OpenAICompatLLM:
         api_key: str = "EMPTY",
         temperature: float = 0.7,
         top_p: float = 1.0,
+        top_k: int | None = None,  # None = not sent, the server's default applies
+        presence_penalty: float = 0.0,
         max_tokens: int = 2048,
         thinking: bool = False,
-        logprobs: int = 0,  # top-k alternatives per token; 0 = do not request logprobs
+        logprobs: int = 0,  # top-k alternatives per token, for calls that ask; 0 = never request
         concurrency: int = 16,  # most requests in flight at once
         max_retries: int = 4,
     ) -> None:
@@ -73,28 +77,37 @@ class OpenAICompatLLM:
         self.model = model
         self.temperature = temperature
         self.top_p = top_p
+        self.top_k = top_k
+        self.presence_penalty = presence_penalty
         self.max_tokens = max_tokens
         self.thinking = thinking
         self.logprobs = logprobs
         self.max_retries = max_retries
+        self.retry_errors: list[str] = []  # why each retried attempt failed; its length is the retry count
         self._slots = asyncio.Semaphore(concurrency)
-        self._client = AsyncOpenAI(base_url=base_url, api_key=api_key)
+        # The SDK's own silent retries are off, so every retry goes through the loop below and is counted.
+        self._client = AsyncOpenAI(base_url=base_url, api_key=api_key, max_retries=0)
 
-    async def chat(self, messages: list[dict], *, seed: int, tools: list[dict] | None = None) -> Reply:
+    async def chat(
+        self, messages: list[dict], *, seed: int, tools: list[dict] | None = None, logprobs: bool = False
+    ) -> Reply:
         args: dict = {
             "model": self.model,
             "messages": messages,
             "temperature": self.temperature,
             "top_p": self.top_p,
+            "presence_penalty": self.presence_penalty,
             "max_tokens": self.max_tokens,
             "seed": seed,
             # Qwen3-style chat templates read this switch; other templates ignore it.
             "extra_body": {"chat_template_kwargs": {"enable_thinking": self.thinking}},
         }
+        if self.top_k is not None:
+            args["extra_body"]["top_k"] = self.top_k  # a vLLM extension, not in the OpenAI API
         if tools:
             args["tools"] = tools
             args["tool_choice"] = "auto"
-        if self.logprobs:
+        if logprobs and self.logprobs:
             args |= {"logprobs": True, "top_logprobs": self.logprobs}
 
         delay = 1.0
@@ -103,9 +116,10 @@ class OpenAICompatLLM:
                 async with self._slots:
                     response = await self._client.chat.completions.create(**args)
                 return _to_reply(response)
-            except Exception:
+            except Exception as e:
                 if attempt == self.max_retries:
                     raise
+                self.retry_errors.append(f"{type(e).__name__}: {e}")
                 await asyncio.sleep(delay + random.random())
                 delay *= 2
         raise AssertionError("unreachable")
@@ -183,10 +197,14 @@ class FakeLLM:
     def __init__(self, script: Callable[[list[dict], list[dict] | None, int], str | FakeReply]) -> None:
         self.script = script
         self.calls: list[tuple[list[dict], int]] = []  # (messages as sent, seed), for assertions
+        self.asked_logprobs: list[bool] = []  # per call: did it ask for logprobs?
         self.usage: list[Tokens] = []  # tokens of each call, to check the ledger against
 
-    async def chat(self, messages: list[dict], *, seed: int, tools: list[dict] | None = None) -> Reply:
+    async def chat(
+        self, messages: list[dict], *, seed: int, tools: list[dict] | None = None, logprobs: bool = False
+    ) -> Reply:
         self.calls.append((list(messages), seed))
+        self.asked_logprobs.append(logprobs)
         scripted = self.script(messages, tools, seed)
         fake = FakeReply(scripted) if isinstance(scripted, str) else scripted
         calls = [ToolCall(f"call_{len(self.calls)}_{i}", n, a) for i, (n, a) in enumerate(fake.tool_calls)]

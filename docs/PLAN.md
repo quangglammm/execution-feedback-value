@@ -10,12 +10,13 @@ overview files (00 to 04); this file says how to build and run it.
 |---|---|
 | One budget | Total tokens per episode: input + output, thinking included, cached prompt tokens counted in full. A branched episode includes the shared step-1 tokens. |
 | `max_tokens` | Only a runaway guard, set per benchmark from pilot output lengths. Pass criterion: under 0.5% truncated calls per arm (`EpisodeRecord.truncated_calls`). |
-| Matching | Within each benchmark only, never across. B* = mean tokens of the unconstrained (lambda = 0) query-only router, estimated inside training folds. A gain counts only if the baseline spent at least as much (one-way rule). |
+| Matching | Within each benchmark only, never across. B* = mean tokens of the unconstrained (lambda = 0) query-only router, estimated inside training folds. Both policies get B* as their allowance, and a gain counts only if pi_CL's realised spend stays within it (spend rule). pi_CL is tuned to 0.97 B*, because spend on held-out queries misses its target by a percent or two. What pi_CL spent beyond pi_OL is always reported next to the gain. |
 | Cross-benchmark plots | Cost shown normalised: tokens divided by that benchmark's single-agent mean. |
 | MuSiQue retriever | Closed pool: BM25 over the question's own 20 paragraphs. Index built once and frozen, hash recorded in the pre-registration. Fixed top-k, ties broken by paragraph id. Every query to result pair cached and replayed, so two arms issuing the same search see the same paragraphs. Supporting-paragraph recall@k reported per arm (`EpisodeRecord.extra["recall_at_k"]`). Retrieved text counts as input tokens. |
 | Models | Qwen3.5-9B FP8, thinking off (4B if the 9B pilots above 60%). Replication: **Ministral 3 8B** (Gemma 4 has no 12B; Gemma 4 E4B only if the 4B is locked). Upper regime: Qwen4-35B-A3B. |
+| Sampling | The model card's own settings for the mode we run. Qwen3.5-9B, non-thinking: temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5. The same for every candidate and both benchmarks. |
 | Candidates | K = 8, frozen on the dev split: alone, self-consistency, planner-executor, verifier, critic, two-level team, debate, random DAG. |
-| Inference | 5-fold CV grouped by query id; query-level bootstrap (B = 2000, fixed seed); one-sided alpha = 0.05. |
+| Inference | 5-fold CV grouped by query id; bootstrap over groups of related queries (B = 2000, fixed seed): the task template on WorkBench (69 templates x 10 tasks), questions linked by a shared single-hop fact on MuSiQue; one-sided alpha = 0.05. |
 | Test order | H1 first. H2 and H3 afterwards in a fixed order on the same runs (no extra alpha, no extra runs). H4 is an applied audit. |
 
 ## 2. Repository layout
@@ -49,7 +50,7 @@ numbers, not measured.
 | Reused | Runtime and `h1/run.py` as they are. |
 | Runs | About 60 dev queries per benchmark, single agent plus a few candidates, a few seeds: low thousands of episodes. Qwen3.5-9B first; 4B only if needed. |
 | Output | Per benchmark: `max_tokens` guard; single-agent accuracy; sigma-hat of per-query Delta; the model that lands in the 40-60% band. |
-| Done when | Each benchmark has a guard with under 0.5% truncated calls on the pilot; single-agent accuracy is in 40-60% (else switch to 4B, per the 60% rule); sigma-hat is at or below 0.25 on WorkBench (the power calculation in H1: SE about 1 point at N = 630); token totals agree with the server's own counters. |
+| Done when | Each benchmark has a guard with under 0.5% truncated calls on the pilot; single-agent accuracy is in 40-60% (else switch to 4B, per the 60% rule); sigma-hat is at or below 0.25 on WorkBench (the power calculation in H1: SE about 1.1 points at N = 530, before the grouping of tasks by template); token totals agree with the server's own counters. |
 
 ### M1. H1 runs on WorkBench, plus positive control
 
@@ -57,7 +58,7 @@ numbers, not measured.
 |---|---|
 | New code | Nothing beyond M0 apart from the fault-injection config for the 100-query control. |
 | Reused | `h1/run.py`, `runtime/faults.py`. |
-| Runs | About 20k branched episodes (630 queries x 8 candidates x R = 4, step-1 seeds as configured) and about 10k native (R = 2). Control: 100 queries, a recoverable tool error in a random half, about 1,600 extra branched runs. |
+| Runs | About 17k branched episodes (530 queries x 8 candidates x R = 4, step-1 seeds as configured) and about 8.5k native (R = 2). Control: 100 other queries, a recoverable tool error in a random half, about 1,600 extra branched runs. |
 | Output | `results/h1/workbench.{step1,episodes}.jsonl`, `results/h1/workbench_control.*`. |
 | Done when | Every (query, candidate) cell has R seeds on the branch arm; truncation under 0.5% per arm; the control files are separate and each control query has both an injected and a clean half. |
 
@@ -89,6 +90,8 @@ numbers, not measured.
 | Reused | All of `analysis/`. |
 | Runs | None for the tests. H3 boundary cells (MATH-500, 150 x R = 3; Qwen4-35B-A3B on four benchmarks, 150 x R = 3) and PlanCraft (150 x R = 3) are M6. |
 | Done when | Tests run in the fixed order H1, H2, H3, and a test that H2 is skipped when H1 is not supported. Verified on synthetic data with known answers (a world where the K = 2 gate captures all the value, one where it cannot). |
+
+**H3 soft telemetry (logged at step 1, schema 2).** The uncertainty-only selector uses `logprob_mean` and `entropy_mean` (over the generated tokens of the step-1 call, the only call that requests logprobs), `verbalized_confidence`, `hedge_rate` (fixed lexicon in `runtime/telemetry.py`) and `entity_in_context` (the agent's hop-1 entity appears verbatim in the step-1 observation; on MuSiQue the first retrieval hop; treated as missing on WorkBench, where the probe paraphrases numeric values). All are computed from step 1 only. Verbalized confidence and the hop-1 entity come from one *probe* call on a copy of the step-1 chat, after step 1; the probe is never part of s1, so branched continuations are unchanged. Switch: `telemetry.probe` in the config (default true). **Cost rule:** probe tokens are stored as `probe_tokens` on the Step1Record and are not in any episode's tokens. Any policy that uses probe-derived features (`verbalized_confidence`, `hop1_entity`, `entity_in_context`) must be charged `probe_tokens` when budgets are matched; a policy using only logprobs and hedging pays nothing extra. Missing values enter `uncertainty_features` as 0 plus a missing indicator (stateless, so fold-safe).
 
 ### M5. H4 matched-compute audit
 
@@ -127,13 +130,14 @@ numbers, not measured.
 - All tests are offline: a fake LLM for the runtime, synthetic records for the analysis. Each
   statistic ships with a test that has a known answer (informative world gives Delta_info well
   above 0; uninformative gives about 0 with a CI covering 0; lambda tuning hits B*; bootstrap
-  lower bound on a known mean; no query in both train and test; decision table; one-way rule).
+  lower bound on a known mean; no query in both train and test; decision table; spend rule).
 - `uv run pytest` and `uv run ruff check . && uv run ruff format .` before every commit.
 - Records are append-only JSONL. Re-running an experiment resumes by skipping finished episodes.
-- Pre-registered and frozen: candidate list and prompts, B* rule, embedder, learners and their
+- Pre-registered and frozen: candidate list and prompts, B* rule and spend rule, query splits, embedder, learners and their
   hyperparameters, fold seed, bootstrap seed and B, MuSiQue index hash, N per cell.
-- Dev split (60 WorkBench tasks) is used for prompts and candidate design only and is excluded
-  from every evaluation.
+- Splits are frozen id lists in `configs/splits/`, written by `scripts/make_splits.py`, and share no
+  query: WorkBench 60 dev / 100 control / 530 eval (all 690 tasks), MuSiQue 100 dev / 850 eval. Dev is
+  used for prompts, candidate design, smoke and pilot only.
 
 ## 6. Analysis design choices worth knowing about (H1, implemented)
 
@@ -144,5 +148,8 @@ numbers, not measured.
 | Cost model: per-candidate ridge on the same features | Cost depends on step 1 (a longer run after an error) and a closed-loop policy should be allowed to use that |
 | lambda tuned by bisection on inner out-of-fold predictions | Tuning on in-sample predictions would make both policies look cheaper than they are |
 | Fallback to the best fixed arm within budget, picked by inner CV | Keeps the query-only router a fair opponent; same rule for both policies |
-| Bootstrap resamples per-query out-of-fold differences | Does not refit models in each draw (that would need nested CV); the interval is conditional on the CV procedure |
+| Spend rule compares pi_CL with the allowance B*, not with what pi_OL spent | pi_OL may also spend B*, but often does best with a cheap fixed arm. When that is `alone`, any escalation costs more, so the earlier rule ("pi_OL spent at least as much") rejected nearly every true gain in simulation (0-6% accepted at +13 to +18 points when `alone` or no arm was best). The new rule accepted 98-100% of them, with 2 false positives in 240 worlds where step 1 is useless |
+| Bootstrap resamples groups, not single queries | Tasks from one template tend to gain or lose together; treating them as independent makes the interval too narrow |
+| CV folds are grouped by query, not by template | Both routers may then learn a template from its other tasks, which is how a deployed router would meet them. Results are for new tasks of known templates |
+| Bootstrap uses out-of-fold per-query differences | Does not refit models in each draw (that would need nested CV); the interval is conditional on the CV procedure |
 | Hashing embedder by default | Stateless: nothing to leak across folds, runs offline |

@@ -76,17 +76,36 @@ def observation_features(records: Sequence[Step1Record], embed: Embedder = hashi
 
 
 def uncertainty_features(records: Sequence[Step1Record]) -> np.ndarray:
-    """The model's own single-pass uncertainty (missing values become 0 plus a marker)."""
+    """The agent's own uncertainty at step 1, and nothing from the environment.
+
+    Five values (token logprob mean, token entropy mean, verbalized confidence, hedge rate,
+    entity-in-context as 0/1), then five 0/1 missing indicators, one per value.
+
+    entity-in-context is treated as missing on WorkBench: there the "entity" is a value the probe
+    paraphrases ("20.86" for 20.857142857142858, or a whole sentence), so it measures the probe's
+    wording rather than the agent's grounding. It stays a feature on MuSiQue.
+
+    A missing value (no logprobs served, no probe run, no entity or no observation) becomes 0 with
+    its indicator set. We do not impute the training mean: that would need fitting on the training
+    fold, while this stays stateless, so it cannot leak across folds and the indicator lets the
+    learner treat "missing" as its own level. If probe features are used, charge `probe_tokens`.
+    """
     values = np.array(
         [
             [
-                np.nan if r.logprob_mean is None else r.logprob_mean,
-                np.nan if r.entropy_mean is None else r.entropy_mean,
+                np.nan if x is None else float(x)
+                for x in (
+                    r.logprob_mean,
+                    r.entropy_mean,
+                    r.verbalized_confidence,
+                    r.hedge_rate,
+                    r.entity_in_context if r.benchmark != "workbench" else None,
+                )
             ]
             for r in records
         ]
-    )
-    missing = np.isnan(values).any(axis=1, keepdims=True).astype(float)
+    ).reshape(len(records), 5)
+    missing = np.isnan(values).astype(float)
     return np.hstack([np.nan_to_num(values), missing])
 
 
