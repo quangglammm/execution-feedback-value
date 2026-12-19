@@ -106,6 +106,16 @@ def test_run_writes_every_cell_and_resume_skips_done_work(tmp_path):
     assert 0 < redone_calls < 4  # alone from a finished-or-not s1: a handful of calls, not a whole query
 
 
+def test_the_querys_group_reaches_the_saved_step1(tmp_path):
+    """Lose it and the bootstrap silently treats related queries as independent."""
+    cfg = config(tmp_path, arms=["branch"], candidates=["alone"])
+    bench = fake_benchmark(2)
+    for q in bench.queries:
+        q.group = "template 1"
+    asyncio.run(run_h1(cfg, bench, fake_llm()))
+    assert [r.group for r in records.read_step1(cfg["output"]["step1"])] == ["template 1"] * 2
+
+
 def test_fault_injection_in_a_run(tmp_path):
     cfg = config(
         tmp_path, arms=["branch"], candidates=["alone"], fault_injection={"n_queries": 2, "fraction": 0.5}

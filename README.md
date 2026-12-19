@@ -37,7 +37,8 @@ than a router that sees only the query.
         --out results/h1_workbench.json
 
 The positive control has its own config, `configs/h1_workbench_control.yaml` (100 queries, a
-recoverable error injected into step 1 for half of them, separate output files). Analyse one benchmark at a time; budgets are matched within a benchmark only. Options: `--learner logistic|gbdt`, `--embedder hashing|sentence`
+recoverable error injected into step 1 for half of them, separate output files). The queries come from the frozen
+splits in `configs/splits/` (dev, control and eval share no query; `scripts/make_splits.py` wrote them). Analyse one benchmark at a time; budgets are matched within a benchmark only. Options: `--learner logistic|gbdt`, `--embedder hashing|sentence`
 (the latter needs `uv sync --group embed`), `--boot`, `--seed`.
 
 ## Data

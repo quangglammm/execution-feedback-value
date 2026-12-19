@@ -185,7 +185,9 @@ def load(data_path: str | Path) -> Benchmark:
         domain = csv_file.name.removesuffix("_tasks_and_outcomes.csv")
         with csv_file.open(newline="") as f:
             for i, row in enumerate(csv.DictReader(f)):
-                queries.append(Query(f"workbench-{domain}-{i}", row["task"], row["outcome"]))
+                # 690 tasks are 69 templates x 10 fillings, so tasks of one template succeed or fail together
+                group = f"{domain}: {row['base_template']}"
+                queries.append(Query(f"workbench-{domain}-{i}", row["task"], row["outcome"], group=group))
 
     def make_env(query: Query) -> WorkBenchEnv:
         return WorkBenchEnv(wb, query, wb.state._pristine_state().copy())

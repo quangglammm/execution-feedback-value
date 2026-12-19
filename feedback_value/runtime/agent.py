@@ -229,6 +229,7 @@ async def run_step1(
         probe_tokens=probed.tokens if probed else None,
         truncated=reply.finish_reason == "length",
         probe_truncated=bool(probe_ledger.truncated_calls),
+        group=query.group,
     )
     return record, state
 

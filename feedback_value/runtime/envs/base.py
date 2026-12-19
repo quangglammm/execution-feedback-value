@@ -13,6 +13,7 @@ class Query:
     text: str
     gold: Any  # whatever the benchmark scores against (answer string, expected DB outcome, ...)
     meta: dict = field(default_factory=dict)
+    group: str | None = None  # related queries share a group, see Step1Record.group
 
 
 @dataclass

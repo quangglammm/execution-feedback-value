@@ -5,11 +5,7 @@
 # The pilot's records are separate from H1's (results/pilot/ vs results/h1/) and are never evaluated.
 benchmark: musique
 data_path: data/musique/musique_ans_v1.0_dev.jsonl
-# The dev split is the first 100 of a seeded shuffle. Before M1, freeze these ids into a file and
-# exclude them from the evaluation queries (docs/PLAN.md, section 5).
-query_ids_file: null
-query_seed: 7
-limit: 100
+query_ids_file: configs/splits/musique_dev.json   # frozen, 100 queries, none of them in the H1 runs
 
 model:
   name: Qwen/Qwen3.5-9B          # FP8 weights, served by vLLM (OpenAI-compatible endpoint)

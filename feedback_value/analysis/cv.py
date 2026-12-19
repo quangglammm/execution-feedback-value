@@ -24,3 +24,9 @@ def per_query_mean(values: np.ndarray, query_ids: np.ndarray) -> tuple[np.ndarra
     sums = np.bincount(inverse, weights=values, minlength=len(unique))
     counts = np.bincount(inverse, minlength=len(unique))
     return unique, sums / counts
+
+
+def group_per_query(query_ids: np.ndarray, groups: np.ndarray) -> np.ndarray:
+    """The group of each query, in the (sorted) order of `per_query_mean`."""
+    _, first = np.unique(query_ids, return_index=True)
+    return groups[first]

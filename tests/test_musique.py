@@ -27,6 +27,11 @@ POOL = [
 ]
 
 
+def test_questions_sharing_a_fact_end_up_in_one_group():
+    facts = {"a": [1, 2], "b": [3, 4], "c": [2, 3], "d": [5], "e": []}  # c links a and b
+    assert musique.link_by_shared_facts(facts) == {"a": "a", "b": "a", "c": "a", "d": "d", "e": "e"}
+
+
 def test_bm25_ranks_the_matching_paragraph_first():
     index = BM25Index(POOL)
     assert index.search("capital of France")[0] == 0

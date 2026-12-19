@@ -12,12 +12,14 @@ import asyncio
 import dataclasses
 import json
 import os
+from collections import Counter
 from pathlib import Path
 
 import pytest
+import yaml
 
 from feedback_value import records
-from feedback_value.h1.run import run_h1
+from feedback_value.h1.run import run_h1, select_queries
 from feedback_value.runtime.envs import workbench
 from feedback_value.runtime.llm import FakeLLM, FakeReply
 
@@ -51,6 +53,24 @@ def replay_gold(bench, query):
     for name, args in gold_calls(query):
         env.execute(name, args)
     return env
+
+
+# ------------------------------------------------------------------ queries
+
+
+def test_tasks_are_grouped_by_template(bench):
+    sizes = Counter(q.group for q in bench.queries)
+    assert len(sizes) == 69 and set(sizes.values()) == {10}
+
+
+def test_the_splits_cover_the_benchmark_and_dev_holds_the_smoke_queries(bench):
+    ids = {
+        s: json.loads(Path(f"configs/splits/workbench_{s}.json").read_text())
+        for s in ("dev", "control", "eval")
+    }
+    assert sorted(i for s in ids.values() for i in s) == sorted(q.id for q in bench.queries)
+    smoke = yaml.safe_load(Path("configs/smoke_workbench.yaml").read_text())
+    assert [q.id for q in select_queries(bench.queries, smoke)] == ids["dev"][:10]
 
 
 # ------------------------------------------------------------------ grading

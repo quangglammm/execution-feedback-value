@@ -50,7 +50,7 @@ def test_step1_flag_gives_clearly_positive_information_value():
     _, info = info_value(informative=True)
     assert info.delta["point"] > 0.3
     assert info.delta["lower95_one_sided"] > 0.2
-    assert info.one_way_ok  # equal costs: neither policy bought its gain
+    assert info.spend_ok and info.extra_spend == 0  # equal costs: neither policy bought its gain
 
 
 @pytest.mark.parametrize("seed", [0, 1])
@@ -84,15 +84,27 @@ def test_lambda_stays_zero_when_unconstrained_spend_is_already_under_budget():
     assert tune_lambda(p, cost, cost, cost.mean(), budget=500.0) == 0.0
 
 
-def test_one_way_rule_flags_when_ol_spends_less():
-    # Costs differ by candidate; make the closed-loop policy's right answer the expensive one.
+def test_a_gain_counts_when_the_query_only_router_chose_not_to_spend():
+    """The case an earlier rule ("pi_OL must spend at least as much") always rejected: `alone` is the
+    cheapest arm and usually the best one, so pi_OL stays with it and every escalation costs more."""
+    step1, episodes = make_runs(informative=True, costs={"alone": 500, "sc": 1000, "verifier": 1000})
+    info = measure_info_value(build_outcomes(step1, episodes), query_features, step1_features, FAST)
+    info.cost_ol[:] = 500  # pi_OL turned its allowance down
+    assert info.extra_spend > 0 and info.spend_ok
+    assert decide(info.delta, info.spend_ok, control_passed=True)["verdict"] == "supported"
+
+
+def test_a_gain_does_not_count_when_pi_cl_overspends_the_allowance():
+    _, info = info_value(informative=True)
+    info.cost_cl[:] = info.allowance * 1.01
+    assert not info.spend_ok
+    assert decide(info.delta, info.spend_ok, control_passed=True)["verdict"] == "inconclusive"
+
+
+def test_pi_cl_is_held_to_the_allowance_when_its_favourite_arm_is_expensive():
     step1, episodes = make_runs(informative=True, costs={"alone": 500, "sc": 1000, "verifier": 3000})
-    outcomes = build_outcomes(step1, episodes)
-    info = measure_info_value(outcomes, query_features, step1_features, FAST)
-    assert info.cost_cl.mean() > info.cost_ol.mean()
-    assert not info.one_way_ok
-    decision = decide(info.delta, info.one_way_ok, control_passed=True)
-    assert decision["verdict"] != "supported"
+    info = measure_info_value(build_outcomes(step1, episodes), query_features, step1_features, FAST)
+    assert info.cost_cl.mean() <= 1.05 * info.allowance.mean()
 
 
 # ---------------------------------------------------------------- CV and bootstrap
@@ -122,11 +134,37 @@ def test_bootstrap_lower_bound_on_known_mean():
     assert bootstrap_mean(values, 2000, 0) == out  # fixed seed, reproducible
 
 
+def test_bootstrap_over_groups_is_not_fooled_by_copies():
+    """40 independent values, each repeated 10 times, carry the information of 40 values, not 400."""
+    values = np.random.default_rng(4).normal(0.1, 0.2, size=40)
+    copies, groups = np.repeat(values, 10), np.repeat([f"t{i}" for i in range(40)], 10)
+    honest = bootstrap_mean(values, 2000, 0)
+    grouped = bootstrap_mean(copies, 2000, 0, groups)
+    assert grouped["se"] == pytest.approx(honest["se"], rel=0.1)
+    assert grouped["n_groups"] == 40 and grouped["n_queries"] == 400
+    assert bootstrap_mean(copies, 2000, 0)["se"] < 0.4 * honest["se"]  # the mistake: queries as independent
+
+
+def test_bootstrap_weighs_groups_by_size():
+    values, groups = np.array([1.0, 1.0, 1.0, 0.0]), np.array(["big", "big", "big", "small"])
+    out = bootstrap_mean(values, 4000, 0, groups)
+    assert out["point"] == 0.75
+    assert out["ci90"] == [0.0, 1.0]  # some draws hold only one of the two groups
+
+
+def test_info_value_resamples_the_groups_on_the_records():
+    step1, episodes = make_runs(n_queries=60)
+    for r in step1:
+        r.group = f"template {int(r.query_id[1:]) % 6}"
+    info = measure_info_value(build_outcomes(step1, episodes), query_features, step1_features, FAST)
+    assert info.delta["n_queries"] == 60 and info.delta["n_groups"] == 6
+
+
 # ---------------------------------------------------------------- decision rule
 
 
 @pytest.mark.parametrize(
-    "point, ci90, one_way, control, verdict, meaningful, null_bound",
+    "point, ci90, spend_ok, control, verdict, meaningful, null_bound",
     [
         (0.05, (0.02, 0.08), True, True, "supported", True, False),
         (0.02, (0.005, 0.035), True, True, "supported", False, False),
@@ -137,10 +175,10 @@ def test_bootstrap_lower_bound_on_known_mean():
         (0.01, (-0.04, 0.05), True, True, "inconclusive", False, False),  # too wide
     ],
 )
-def test_decision_rule_table(point, ci90, one_way, control, verdict, meaningful, null_bound):
+def test_decision_rule_table(point, ci90, spend_ok, control, verdict, meaningful, null_bound):
     lower = ci90[0]
     delta = {"point": point, "lower95_one_sided": lower, "ci90": list(ci90)}
-    out = decide(delta, one_way, control)
+    out = decide(delta, spend_ok, control)
     assert (out["verdict"], out["practically_meaningful"], out["null_bound"]) == (
         verdict,
         meaningful,

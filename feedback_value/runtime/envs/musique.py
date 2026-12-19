@@ -240,7 +240,7 @@ class MusiqueEnv:
 
 def load_pools(path: str | Path) -> tuple[list[Query], dict[str, list[Paragraph]]]:
     """Read a MuSiQue JSONL file. Unanswerable questions are dropped."""
-    queries, pools = [], {}
+    queries, pools, facts = [], {}, {}
     for line in Path(path).read_text().splitlines():
         if not line.strip():
             continue
@@ -254,7 +254,31 @@ def load_pools(path: str | Path) -> tuple[list[Query], dict[str, list[Paragraph]
             "supporting": [int(p["idx"]) for p in row["paragraphs"] if p.get("is_supporting")],
         }
         queries.append(Query(qid, row["question"], str(row["answer"]), meta))
+        facts[qid] = [hop["id"] for hop in row.get("question_decomposition") or []]
+    groups = link_by_shared_facts(facts)
+    for q in queries:
+        q.group = groups[q.id]
     return queries, pools
+
+
+def link_by_shared_facts(facts: dict[str, list]) -> dict[str, str]:
+    """Group questions that are connected through shared single-hop facts: query id -> group name.
+
+    MuSiQue builds its questions by composing single-hop ones and reuses them (one fact is in 48 dev
+    questions), so connected questions are not independent evidence. The name is the group's first id.
+    """
+    group = {qid: qid for qid in facts}
+    members = {qid: [qid] for qid in facts}
+    first_with: dict = {}
+    for qid, hops in facts.items():
+        for hop in hops:
+            other = group[first_with.setdefault(hop, qid)]
+            mine = group[qid]
+            if other != mine:  # merge the two groups
+                for m in members[mine]:
+                    group[m] = other
+                members[other] += members.pop(mine)
+    return {m: min(ids) for ids in members.values() for m in ids}
 
 
 def load(queries: list[Query], pools: dict[str, list[Paragraph]], cache_path: str | Path) -> Benchmark:

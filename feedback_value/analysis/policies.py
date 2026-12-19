@@ -118,8 +118,8 @@ def tune_lambda(p, c, true_cost, c_scale, budget, tol: float = 0.01, max_steps: 
     """Find the smallest-effort lam whose mean realized spend is close to `budget`.
 
     Mean spend falls (roughly) as lam grows, so we bisect. If lam = 0 already spends no
-    more than the budget we keep 0: a policy is never pushed to spend *more*, and the
-    one-way rule handles the case where it spends less. Spend is a step function of lam,
+    more than the budget we keep 0: the budget is an allowance, so a policy is never pushed
+    to spend *more*. Spend is a step function of lam,
     so we return the lam that came closest rather than insisting on exact equality.
     """
 

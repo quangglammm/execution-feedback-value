@@ -35,6 +35,11 @@ class Outcomes:
     def __len__(self) -> int:
         return len(self.query_ids)
 
+    @property
+    def groups(self) -> np.ndarray:
+        """(n,) the bootstrap's resampling unit: the record's group, or the query itself if it has none."""
+        return np.array([r.group or r.query_id for r in self.step1])
+
     def take(self, rows: np.ndarray) -> Outcomes:
         """The same table restricted to some instances (rows are indices or a mask)."""
         rows = np.flatnonzero(rows) if np.asarray(rows).dtype == bool else np.asarray(rows)

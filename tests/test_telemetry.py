@@ -126,12 +126,12 @@ def test_probe_garbage_gives_missing_not_a_crash():
 # ---------------------------------------------------------------- records
 
 
-def test_schema2_round_trip(tmp_path):
+def test_current_schema_round_trip(tmp_path):
     record, _ = step1(FakeLLM(script))
     path = tmp_path / "s1.jsonl"
     records.append(path, record)
     (back,) = records.read_step1(path)
-    assert back == record and back.schema == records.SCHEMA == 2
+    assert back == record and back.schema == records.SCHEMA == 3
 
 
 def test_schema1_line_still_reads(tmp_path):
@@ -156,6 +156,7 @@ def test_schema1_line_still_reads(tmp_path):
     (rec,) = records.read_step1(path)
     assert rec.schema == 1 and rec.logprob_mean == -0.5
     assert rec.probe_tokens is None and rec.hedge_rate is None and rec.entity_in_context is None
+    assert rec.group is None
 
 
 # ---------------------------------------------------------------- features

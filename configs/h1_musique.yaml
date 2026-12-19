@@ -2,9 +2,7 @@
 # Run: python -m feedback_value.h1.run --config configs/h1_musique.yaml
 benchmark: musique
 data_path: data/musique/musique_ans_v1.0_dev.jsonl
-query_ids_file: null
-query_seed: 0
-limit: 850
+query_ids_file: configs/splits/musique_eval.json   # frozen, 850 queries (scripts/make_splits.py)
 
 model:
   name: Qwen/Qwen3.5-9B          # FP8 weights, served by vLLM (OpenAI-compatible endpoint)

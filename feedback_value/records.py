@@ -22,7 +22,9 @@ from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-SCHEMA = 2  # 2: soft step-1 telemetry on Step1Record (schema-1 lines still read, fields default to None)
+# 2: soft step-1 telemetry on Step1Record. 3: `group` on Step1Record.
+# Older lines still read; the fields they lack default to None.
+SCHEMA = 3
 
 CANDIDATES = (
     "alone",
@@ -99,6 +101,9 @@ class Step1Record:
     probe_tokens: Tokens | None = None
     truncated: bool = False  # the step-1 call hit the max_tokens runaway guard
     probe_truncated: bool = False
+    # Queries that are not independent of each other share a group (WorkBench: the task template; MuSiQue:
+    # questions linked by a shared single-hop fact). The bootstrap resamples groups. None = its own group.
+    group: str | None = None
     schema: int = SCHEMA
 
 

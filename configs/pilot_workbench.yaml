@@ -5,11 +5,7 @@
 # The pilot's records are separate from H1's (results/pilot/ vs results/h1/) and are never evaluated.
 benchmark: workbench
 data_path: data/workbench/data/processed/tasks_and_outcomes
-# The dev split is the first 60 of a seeded shuffle. Before M1, freeze these ids into a file and
-# exclude them from the evaluation queries (docs/PLAN.md, section 5).
-query_ids_file: null
-query_seed: 7
-limit: 60
+query_ids_file: configs/splits/workbench_dev.json   # frozen, 60 queries, none of them in the H1 runs
 
 model:
   name: Qwen/Qwen3.5-9B          # FP8 weights, served by vLLM (OpenAI-compatible endpoint)

@@ -29,7 +29,7 @@ from feedback_value.records import EpisodeRecord, Step1Record
 BAND = (0.40, 0.60)  # single-agent accuracy the paper wants
 TRUNCATION_TARGET = 0.005  # fewer than 0.5% of calls may hit the guard
 TARGET_SE = 0.01  # one accuracy point
-SIGMA_LIMIT_WORKBENCH = 0.25  # plan, M0: the power calculation assumes sigma <= 0.25 at N = 630
+SIGMA_LIMIT_WORKBENCH = 0.25  # plan, M0: the power calculation assumes sigma <= 0.25
 GUARD_HEADROOM, GUARD_ROUND = 1.25, 256  # the pilot is small, so keep some room above the exact minimum
 
 

@@ -79,7 +79,9 @@ def run_pipeline(step1, episodes, s: Settings, embedder: str, benchmark: str) ->
         "pi_cl": summarize_policy(info, "cl"),
         "budget_B_star_per_fold": {str(k): v for k, v in info.budgets.items()},
         "delta_info": info.delta,
-        "one_way_ok": info.one_way_ok,
+        "allowance": float(info.allowance.mean()),
+        "spend_ok": info.spend_ok,
+        "extra_spend_vs_ol": info.extra_spend,
     }
 
     native = build_outcomes(step1, episodes, arm="native", candidates=branch.candidates)
@@ -104,7 +106,7 @@ def run_control(step1_paths, episode_paths, s: Settings, embedder: str) -> dict:
         "benchmark": name,
         "n_queries": int(len(info.query_ids)),
         "delta_info": info.delta,
-        "one_way_ok": info.one_way_ok,
+        "spend_ok": info.spend_ok,
         "passed": bool(info.delta["lower95_one_sided"] > 0),
     }
 
@@ -120,7 +122,7 @@ def analyze(args) -> dict:
         control = run_control(args.control_step1, args.control_episodes, s, args.embedder)
     result["positive_control"] = control
     result["decision"] = decide(
-        result["delta_info"], result["one_way_ok"], None if control is None else control["passed"]
+        result["delta_info"], result["spend_ok"], None if control is None else control["passed"]
     )
     return result
 
@@ -147,7 +149,9 @@ def format_report(r: dict) -> str:
         f"best fixed arm: {r['best_fixed_arm']}",
         f"Delta_info = {pts(d['point'])} points   one-sided 95% lower bound {pts(d['lower95_one_sided'])}"
         f"   90% CI [{pts(d['ci90'][0])}, {pts(d['ci90'][1])}]",
-        f"one-way rule (pi_OL spent >= pi_CL): {r['one_way_ok']}",
+        f"resampled {d['n_groups']} groups of related queries",
+        f"spend rule (pi_CL within the allowance B* = {r['allowance']:.0f}): {r['spend_ok']}"
+        f"   pi_CL spent {100 * r['extra_spend_vs_ol']:+.0f}% vs pi_OL",
     ]
     cl = r["delta_cl"]
     if "skipped" in cl:
