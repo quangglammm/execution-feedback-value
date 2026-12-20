@@ -1,11 +1,11 @@
 # One GPU run, from new pod to deleted pod
 
-Follow this top to bottom. It uses the next run as its example: the smoke test, then the positive control, on
-Qwen3.5-4B. For another run, change only the two lines marked **(run)**. The reasons behind the choices, and the
+Follow this top to bottom. It uses the next run as its example: the smoke test, then the full H1 run on
+WorkBench with Qwen3.5-4B. For another run, change only the two lines marked **(run)**. The reasons behind the choices, and the
 one-time rclone and Runpod setup, are in [gpu.md](gpu.md).
 
-**Time and cost for this example:** about 2 to 2.5 hours, $2 to $3. Your own work is the first 20 minutes and
-the last 5. `Mac` and `Pod` say where each block is typed.
+**Time and cost for this example:** about 10 to 11 hours, $11 to $12. The control's speed (3,200 episodes in about 75
+minutes) gives the estimate. Your own work is the first 20 minutes and the last 5. `Mac` and `Pod` say where each block is typed.
 
 ## 1. Check before you rent (Mac, 1 min)
 
@@ -13,6 +13,10 @@ the last 5. `Mac` and `Pod` say where each block is typed.
     git status -sb                                  # must not say "ahead": the pod only gets what is on GitHub
     ls ~/.config/rclone/efv.conf                    # the Google Drive login for the pod
     runpodctl pod list --all                        # [] means nothing is running or billing
+    uv run python scripts/frozen_items.py --check docs/preregistration.md     # must say "all ... match"
+
+For the full H1 run, also check that `docs/preregistration.md` no longer says DRAFT and is pushed, and that your
+Runpod balance is above $20: at $0 Runpod deletes the pod, results included.
 
 ## 2. Create the pod (Mac, 2-10 min). Billing starts here
 
@@ -56,14 +60,15 @@ nothing stops it for you.
 
 ## 5. Start the run (Pod, 1 min)
 
-    FV_REMOTE=gdrive:efv/control-1 bash scripts/gpu/run.sh \
-      bash -c "bash scripts/serve_and_smoke.sh smoke 10 && bash scripts/serve_and_smoke.sh control"
+    FV_MAX_HOURS=16 FV_REMOTE=gdrive:efv/h1-workbench-1 bash scripts/gpu/run.sh \
+      bash -c "bash scripts/serve_and_smoke.sh smoke 10 && bash scripts/serve_and_smoke.sh h1 workbench"
 
 - **(run)** `FV_REMOTE` is the Drive folder for the results. Use a new one whenever the model, prompts or sampling
   change: a run skips every episode it already finds there.
-- **(run)** The last line is what to run. Here the control starts only if the smoke test passes.
+- **(run)** The last line is what to run. Here the H1 run starts only if the smoke test passes.
+- `FV_MAX_HOURS=16` is needed for this run only. The default is 6 hours, which would end it early.
 
-It must answer `running in the background, at most 6 h, then: stop`. Two lines about `unknown command "pod"` and a
+It must answer `running in the background, at most 16 h, then: stop`. Two lines about `unknown command "pod"` and a
 `WARNING: runpodctl cannot see this pod` come before it. They are expected: the pod's own `runpodctl` is older,
 and the script stops the pod through Runpod's web API instead.
 
@@ -77,9 +82,11 @@ From now on the pod stops itself, whether the run succeeds or fails. You can clo
 |---|---|
 | `waiting for the server` | vLLM is loading. On a new pod this can take 12 minutes, with an empty GPU for the first 8 |
 | `smoke test: workbench, 10 queries` | The server is up and the smoke test is running |
-| `PASS` lines, then `smoke status: PASSED` | The smoke test is done, and the control comes next. The server starts again first |
-| `workbench: 100 queries -> results/h1/...` | The control has started |
-| `smoke status: FAILED` | The control will not run and the pod will stop. Read the `FAIL` line above it |
+| `PASS` lines, then `smoke status: PASSED` | The smoke test is done, and the H1 run comes next. The server starts again first |
+| `all ... frozen items match` | The code is what the pre-registration describes |
+| `these differ from docs/preregistration.md` | It is not, so the run did not start. Find out what changed |
+| `workbench: 530 queries -> results/h1/...` | The H1 run has started |
+| `smoke status: FAILED` | The H1 run will not start and the pod will stop. Read the `FAIL` line above it |
 | `vLLM exited` | The server could not start. The lines after it say why |
 
 To check that the GPU is busy: `nvidia-smi`. About 43 of 46 GB in use is normal.
@@ -87,24 +94,24 @@ To check that the GPU is busy: `nvidia-smi`. About 43 of 46 GB in use is normal.
 ## 7. While it runs (Mac, optional)
 
     export RCLONE_CONFIG=~/.config/rclone/efv.conf
-    rclone cat gdrive:efv/control-1/box.log         # refreshed every 10 minutes
+    rclone cat gdrive:efv/h1-workbench-1/box.log         # refreshed every 10 minutes
 
-The control prints nothing while its 3,200 episodes run, so a quiet log for an hour or more is normal.
+The run prints nothing while its 25,440 episodes run, so a quiet log for ten hours is normal.
 
 ## 8. When it has finished (Mac, 5 min)
 
 The end of `box.log` should have these three lines:
 
     finished with exit status 0
-    upload confirmed: every file in results/ matches gdrive:efv/control-1
+    upload confirmed: every file in results/ matches gdrive:efv/h1-workbench-1
     pod: stop
 
 Download the results and compare them with Drive:
 
     cd ~/Projects/execution-feedback-value
     export RCLONE_CONFIG=~/.config/rclone/efv.conf
-    rclone copy gdrive:efv/control-1 results/control-1
-    rclone check gdrive:efv/control-1 results/control-1 --one-way     # must say "0 differences found"
+    rclone copy gdrive:efv/h1-workbench-1 results/h1-workbench-1
+    rclone check gdrive:efv/h1-workbench-1 results/h1-workbench-1 --one-way     # must say "0 differences found"
 
 ## 9. Delete the pod (Mac, 1 min)
 
@@ -116,25 +123,19 @@ said `0 differences found`:
 
 In a new terminal `$POD` is empty; take the id from `runpodctl pod list --all`.
 
-## 10. Read the control
+## 10. Check the run, then analyse it once (Mac)
 
-In `box.log`, read two lines of the control's report. Ignore its `verdict`: it is computed on the control's 50
-queries without an injected error, not on the real H1 data.
+    r=results/h1-workbench-1/h1/workbench
+    uv run python scripts/check_run.py --config configs/h1_workbench.yaml --step1 $r.step1.jsonl --episodes $r.episodes.jsonl
 
-| Line | Go on to the full H1 if |
-|---|---|
-| `positive control: Delta_info ...` | `passed=True` (the lower bound is above 0) |
-| `perfect routing over the best fixed arm: ...` | It is not clearly under 3 points. 50 queries give only a rough number |
+It must say `25440 episodes of 25440` and `run check: PASSED`. It shows no accuracy on purpose. If episodes are
+missing, do steps 2 to 5 again with the same `FV_REMOTE`.
 
-The third condition is under 0.5% cut-off calls over all eight candidates. The report does not print it; count it
-from the records:
+Only then run the analysis, once, as the pre-registration says:
 
-    uv run python -c "
-    from feedback_value.records import read_episodes
-    e = list(read_episodes('results/control-1/h1/workbench_control.episodes.jsonl'))
-    print(len(e), 'episodes,', f'{sum(x.truncated_calls for x in e) / sum(x.n_calls for x in e):.2%} cut off')"
-
-It should also say 3200 episodes. Fewer means some failed; start the same run again to fill the gaps.
+    uv run python scripts/frozen_items.py --check docs/preregistration.md
+    uv run python -m feedback_value.h1.analyze --step1 $r.step1.jsonl --episodes $r.episodes.jsonl \
+      --control results/h1/control.json --out results/h1_workbench.json
 
 ## If something goes wrong
 
@@ -145,5 +146,5 @@ It should also say 3200 episodes. Fewer means some failed; start the same run ag
 | `Permission denied (publickey)` | Use the key in step 3. If it still fails, run `runpodctl doctor`, then create a new pod |
 | `the server on :8000 does not serve ...` | An old server is still running: `pkill -f "vllm serve"`, then step 5 again |
 | The run ended before it was finished | Do steps 2 to 5 again with the **same** `FV_REMOTE`. Finished episodes are fetched from Drive and skipped |
-| `UPLOAD NOT CONFIRMED` | Do not delete the pod: the results are only on its disk. Start it and upload by hand with `rclone copy results gdrive:efv/control-1` (after `source scripts/gpu/env.sh`) |
+| `UPLOAD NOT CONFIRMED` | Do not delete the pod: the results are only on its disk. Start it and upload by hand with `rclone copy results gdrive:efv/h1-workbench-1` (after `source scripts/gpu/env.sh`) |
 | The pod is still running long after the end | `runpodctl pod stop $POD`, or https://console.runpod.io/pods |

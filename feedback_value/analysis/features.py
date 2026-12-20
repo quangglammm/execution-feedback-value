@@ -23,6 +23,11 @@ from feedback_value.records import Step1Record
 Embedder = Callable[[list[str]], np.ndarray]
 FeatureSet = Callable[[Sequence[Step1Record]], np.ndarray]
 
+# The optional sentence embedder, pinned so that a registered analysis gives the same numbers later. It reads
+# the first 256 tokens of a text; a tool result can be longer (2000 characters), and the rest is ignored.
+SENTENCE_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+SENTENCE_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+
 FLAGS = ("tool_error", "state_changed", "empty_result")
 
 
@@ -33,16 +38,16 @@ def hashing_embed(texts: list[str], n_features: int = 256) -> np.ndarray:
 
 
 @lru_cache(maxsize=1)
-def _sentence_model(name: str):
+def _sentence_model():
     from sentence_transformers import SentenceTransformer
 
-    return SentenceTransformer(name)
+    return SentenceTransformer(SENTENCE_MODEL, revision=SENTENCE_REVISION)
 
 
-def sentence_embed(texts: list[str], model_name: str = "all-MiniLM-L6-v2") -> np.ndarray:
+def sentence_embed(texts: list[str]) -> np.ndarray:
     """Optional dense embedder. Needs the `embed` dependency group and a model download."""
     try:
-        model = _sentence_model(model_name)
+        model = _sentence_model()
     except ImportError as err:
         raise SystemExit("sentence-transformers is not installed: run `uv sync --group embed`") from err
     return np.asarray(model.encode(texts, normalize_embeddings=True))

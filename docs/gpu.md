@@ -65,7 +65,11 @@ Then start the pod again (`runpodctl pod start POD_ID`; its port may change) and
     FV_REMOTE=gdrive:efv/control-1 bash scripts/gpu/run.sh \
       bash -c "bash scripts/serve_and_smoke.sh smoke 10 && bash scripts/serve_and_smoke.sh control"
 
-The last one starts the positive control only if the smoke test passes. `FV_AFTER=keep` leaves the pod running and billing, for reading the smoke before starting the pilot.
+    FV_MAX_HOURS=16 FV_REMOTE=gdrive:efv/h1-workbench-1 bash scripts/gpu/run.sh \
+      bash -c "bash scripts/serve_and_smoke.sh smoke 10 && bash scripts/serve_and_smoke.sh h1 workbench"
+
+The last two go on only if the smoke test passes. The full H1 run needs `FV_MAX_HOURS`, because the default of 6
+hours would end it early, and it refuses to start if anything differs from `docs/preregistration.md`. `FV_AFTER=keep` leaves the pod running and billing, for reading the smoke before starting the pilot.
 Use a new `FV_REMOTE` folder whenever prompts, sampling or the model change, and a fresh `results/` with it:
 a run skips every episode it finds already recorded. The settings are listed at the top of `run.sh`.
 

@@ -1,5 +1,9 @@
 # Paper A implementation plan (execution-feedback-value)
 
+> **Superseded on 2026-12-20, kept as a record of 2026-12-19.** The pilots and the positive control have run since, and
+> the model, the replication model and the control changed. Current: [PLAN.md](PLAN.md), [pilots.md](pilots.md),
+> [control.md](control.md), [preregistration.md](preregistration.md).
+
 Dec 19, 2026 · @quangglammm
 
 ## Summary
