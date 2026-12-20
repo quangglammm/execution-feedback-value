@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from functools import partial
 
 import numpy as np
 import pytest
 
+from feedback_value import records
 from feedback_value.analysis.bootstrap import bootstrap_mean
 from feedback_value.analysis.cv import assign_folds, per_query_mean
 from feedback_value.analysis.decision import decide
@@ -21,10 +23,12 @@ from feedback_value.analysis.outcomes import (
     same_seed_oracle,
 )
 from feedback_value.analysis.policies import choose, realized, tune_lambda
+from feedback_value.h1.analyze import main as analyze_cli
+from feedback_value.h1.control import main as run_control_cli
 from feedback_value.records import CANDIDATES
 from tests.synthetic import make_runs
 
-FAST = Settings(n_boot=500, n_folds=5, n_inner=3, seed=1)
+FAST = Settings(n_boot=500, n_folds=5, n_inner=3, seed=1, n_splits=2)
 
 
 def info_value(informative: bool, seed: int = 0, n_queries: int = 160, settings: Settings = FAST):
@@ -200,6 +204,20 @@ def test_info_value_resamples_the_groups_on_the_records():
     assert info.delta["n_queries"] == 60 and info.delta["n_groups"] == 6
 
 
+def test_estimate_is_the_average_over_the_splits():
+    """Two splits give, query by query, the average of the two analyses with one split each."""
+    outcomes, both = info_value(informative=False, n_queries=60)
+    first, second = (
+        measure_info_value(outcomes, query_features, step1_features, replace(FAST, n_splits=1, seed=seed))
+        for seed in (FAST.seed, FAST.seed + 1)
+    )
+    assert list(first.splits[0].folds) != list(second.splits[0].folds)
+    assert np.allclose(both.acc_cl, (first.acc_cl + second.acc_cl) / 2)
+    assert np.allclose(both.allowance, (first.allowance + second.allowance) / 2)
+    assert both.delta_per_split == [first.delta["point"], second.delta["point"]]
+    assert both.delta["point"] == pytest.approx(np.mean(both.delta_per_split))
+
+
 # ---------------------------------------------------------------- decision rule
 
 
@@ -232,39 +250,40 @@ def test_decision_rule_table(point, ci90, spend_ok, control, verdict, meaningful
 def test_gbdt_learner_also_finds_the_flag():
     step1, episodes = make_runs(informative=True, n_queries=100)
     outcomes = build_outcomes(step1, episodes)
-    s = Settings(learner="gbdt", n_boot=200, n_folds=3, n_inner=2)
+    s = Settings(learner="gbdt", n_boot=200, n_folds=3, n_inner=2, n_splits=1)
     info = measure_info_value(outcomes, query_features, step1_features, s)
     assert info.delta["point"] > 0.2
 
 
-def test_cli_writes_report_and_json(tmp_path, capsys):
-    import json
-
-    from feedback_value import records
-    from feedback_value.h1.analyze import main
-
-    step1, episodes = make_runs(informative=True, n_queries=60, native=True)
-    c_step1, c_episodes = make_runs(informative=True, n_queries=40, seed=5, fault_injected=True)
-    for path, items in [
-        ("s1.jsonl", step1),
-        ("ep.jsonl", episodes),
-        ("c1.jsonl", c_step1),
-        ("cep.jsonl", c_episodes),
-    ]:
+def write_runs(folder, step1, episodes) -> list[str]:
+    """Write the records and return the --step1/--episodes arguments that point at them."""
+    for name, items in (("step1.jsonl", step1), ("episodes.jsonl", episodes)):
         for item in items:
-            records.append(tmp_path / path, item)
+            records.append(folder / name, item)
+    return ["--step1", str(folder / "step1.jsonl"), "--episodes", str(folder / "episodes.jsonl")]
 
-    out = tmp_path / "out.json"
-    main(
-        ["--step1", str(tmp_path / "s1.jsonl"), "--episodes", str(tmp_path / "ep.jsonl"),
-         "--control-step1", str(tmp_path / "c1.jsonl"), "--control-episodes", str(tmp_path / "cep.jsonl"),
-         "--boot", "200", "--out", str(out)]
-    )  # fmt: skip
+
+def test_cli_writes_report_and_json(tmp_path, capsys):
+    """The control's own command, then the analysis that reads its result."""
+    fast = ["--boot", "200", "--splits", "2"]
+    main_runs = write_runs(tmp_path / "main", *make_runs(informative=True, n_queries=60, native=True))
+    control_runs = write_runs(tmp_path / "control", *make_runs(n_queries=60, seed=5, fault_injected=True))
+    control, out = tmp_path / "control.json", tmp_path / "out.json"
+
+    run_control_cli([*control_runs, *fast, "--draws", "2", "--out", str(control)])
+    analyze_cli([*main_runs, *fast, "--control", str(control), "--out", str(out)])
+
     result = json.loads(out.read_text())
     assert result["decision"]["verdict"] == "supported"
-    assert result["positive_control"]["passed"]
+    assert result["positive_control"]["passed"] == json.loads(control.read_text())["passed"]
+    assert len(result["delta_info_per_split"]) == 2
     assert "point" in result["delta_cl"]
     assert "verdict: supported" in capsys.readouterr().out
+
+    with pytest.raises(SystemExit, match="other settings"):  # a control of another analysis proves nothing
+        analyze_cli(
+            [*main_runs, "--boot", "200", "--splits", "1", "--control", str(control), "--out", str(out)]
+        )
 
 
 def test_partial_features_are_reusable():

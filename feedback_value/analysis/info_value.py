@@ -13,12 +13,16 @@ tokens down is not pi_CL buying its gain. What pi_CL spent beyond pi_OL is alway
 
 Every number here comes from out-of-fold choices: the policy that picks for query q was
 trained on queries in other folds only.
+
+Which queries share a fold is a coin toss, and on 100 queries that toss alone moved Delta_info between -4.3
+and +3.3 points (docs/control.md). So the whole cross-validation is repeated over `n_splits` fixed
+splits, and each query's accuracy and spend are averaged over them before the bootstrap.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -35,6 +39,7 @@ class Settings:
     n_inner: int = 3
     n_boot: int = 2000
     seed: int = 0
+    n_splits: int = 10  # cross-validation splits averaged over; they use seeds seed, seed + 1, ...
     # pi_CL is tuned to (1 - headroom) * B*. Spend on new queries misses its target by a percent or two
     # either way, so tuning to B* exactly would break the spend rule half of the time.
     headroom: float = 0.03
@@ -80,18 +85,27 @@ def realized_per_query(outcomes: Outcomes, choice: np.ndarray):
 
 
 @dataclass
-class InfoValue:
-    folds: np.ndarray
-    budgets: dict[int, float]
+class SplitRun:
+    """One cross-validation split: who was tested when, with what budget, and what each policy chose."""
+
+    folds: np.ndarray  # (n,) outer fold of every instance
+    budgets: dict[int, float]  # B* per outer fold
     open_loop: RouterRun
     closed_loop: RouterRun
+
+
+@dataclass
+class InfoValue:
+    splits: list[SplitRun]
     query_ids: np.ndarray
+    # Per query, averaged over the splits:
     acc_ol: np.ndarray
     acc_cl: np.ndarray
     cost_ol: np.ndarray
     cost_cl: np.ndarray
-    allowance: np.ndarray  # per query: B* of the fold it was tested in
+    allowance: np.ndarray  # B* of the fold it was tested in
     delta: dict  # bootstrap summary of acc_cl - acc_ol
+    delta_per_split: list[float]  # the point estimate each split would have given alone (reported only)
 
     @property
     def spend_ok(self) -> bool:
@@ -104,28 +118,46 @@ class InfoValue:
         return float(self.cost_cl.mean() / self.cost_ol.mean() - 1)
 
 
+def split_settings(s: Settings) -> list[Settings]:
+    """The settings of each split: the same except for the seed, which draws the folds."""
+    return [replace(s, seed=s.seed + i) for i in range(s.n_splits)]
+
+
+def run_split(outcomes: Outcomes, x_ol: np.ndarray, x_cl: np.ndarray, s: Settings) -> SplitRun:
+    """Both policies' out-of-fold choices on one split, at the same allowance."""
+    folds = assign_folds(outcomes.query_ids, s.n_folds, s.seed)
+    budgets = fold_budgets(outcomes, x_ol, folds, s)
+    cl_budgets = {f: (1 - s.headroom) * b for f, b in budgets.items()}
+    open_loop = run_router(outcomes, x_ol, folds, budgets, s)
+    closed_loop = run_router(outcomes, x_cl, folds, cl_budgets, s)
+    return SplitRun(folds, budgets, open_loop, closed_loop)
+
+
 def measure_info_value(
     outcomes: Outcomes,
     open_loop_features: Callable,
     closed_loop_features: Callable,
     s: Settings | None = None,
 ) -> InfoValue:
-    """Delta_info for one benchmark, from 5-fold CV grouped by query."""
+    """Delta_info for one benchmark, from 5-fold CV grouped by query, averaged over the splits."""
     s = s or Settings()
     x_ol = open_loop_features(outcomes.step1)
     x_cl = closed_loop_features(outcomes.step1)
-    folds = assign_folds(outcomes.query_ids, s.n_folds, s.seed)
-    budgets = fold_budgets(outcomes, x_ol, folds, s)
-    ol = run_router(outcomes, x_ol, folds, budgets, s)
-    cl_budgets = {f: (1 - s.headroom) * b for f, b in budgets.items()}
-    cl = run_router(outcomes, x_cl, folds, cl_budgets, s)
+    splits = [run_split(outcomes, x_ol, x_cl, split_s) for split_s in split_settings(s)]
 
-    ids, acc_ol, cost_ol = realized_per_query(outcomes, ol.choice)
-    _, acc_cl, cost_cl = realized_per_query(outcomes, cl.choice)
-    _, allowance = per_query_mean(np.array([budgets[int(f)] for f in folds]), outcomes.query_ids)
+    per_split = []  # one (acc_ol, cost_ol, acc_cl, cost_cl, allowance) per split, with a value per query
+    for split in splits:
+        ids, acc_ol, cost_ol = realized_per_query(outcomes, split.open_loop.choice)
+        _, acc_cl, cost_cl = realized_per_query(outcomes, split.closed_loop.choice)
+        fold_budget = np.array([split.budgets[int(f)] for f in split.folds])
+        _, allowance = per_query_mean(fold_budget, outcomes.query_ids)
+        per_split.append((acc_ol, cost_ol, acc_cl, cost_cl, allowance))
+    acc_ol, cost_ol, acc_cl, cost_cl, allowance = np.mean(per_split, axis=0)
+
     groups = group_per_query(outcomes.query_ids, outcomes.groups)
     delta = bootstrap_mean(acc_cl - acc_ol, s.n_boot, s.seed, groups)
-    return InfoValue(folds, budgets, ol, cl, ids, acc_ol, acc_cl, cost_ol, cost_cl, allowance, delta)
+    delta_per_split = [float((row[2] - row[0]).mean()) for row in per_split]
+    return InfoValue(splits, ids, acc_ol, acc_cl, cost_ol, cost_cl, allowance, delta, delta_per_split)
 
 
 def measure_closed_loop_gap(
@@ -137,18 +169,23 @@ def measure_closed_loop_gap(
 ) -> dict:
     """Delta_CL: pi_CL on the branch arm against a query-only router fit on the native arm.
 
-    The native router sees the same folds (by query) and is tuned to the same per-fold B*.
+    In every split the native router sees the same folds (by query) and is tuned to the same per-fold B*.
     It differs from pi_OL in that its candidates ran from scratch, so unlike the branch
     arm it is free of any lock-in to a shared first step.
     """
     s = s or Settings()
-    fold_of_query = dict(zip(branch.query_ids, result.folds, strict=True))
-    native = native.take(np.array([q in fold_of_query for q in native.query_ids]))
+    native = native.take(np.isin(native.query_ids, branch.query_ids))
     if len(native) == 0:
         return {"skipped": "native records share no queries with the branch arm"}
-    folds = np.array([fold_of_query[q] for q in native.query_ids])
-    run = run_router(native, open_loop_features(native.step1), folds, result.budgets, s)
-    ids, acc_native, cost_native = realized_per_query(native, run.choice)
+    x_native = open_loop_features(native.step1)
+    per_split = []
+    for split, split_s in zip(result.splits, split_settings(s), strict=True):
+        fold_of_query = dict(zip(branch.query_ids, split.folds, strict=True))
+        folds = np.array([fold_of_query[q] for q in native.query_ids])
+        run = run_router(native, x_native, folds, split.budgets, split_s)
+        ids, acc, cost = realized_per_query(native, run.choice)
+        per_split.append((acc, cost))
+    acc_native, cost_native = np.mean(per_split, axis=0)
 
     both, in_cl, in_native = np.intersect1d(result.query_ids, ids, return_indices=True)
     diff = result.acc_cl[in_cl] - acc_native[in_native]
