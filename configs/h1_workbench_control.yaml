@@ -5,15 +5,15 @@ data_path: data/workbench/data/processed/tasks_and_outcomes   # <WorkBench check
 query_ids_file: configs/splits/workbench_control.json   # frozen, 100 queries, none of them in dev or eval
 
 model:
-  name: Qwen/Qwen3.5-9B          # FP8 weights, served by vLLM (OpenAI-compatible endpoint)
+  name: Qwen/Qwen3.5-4B          # FP8 weights, served by vLLM (OpenAI-compatible endpoint)
   base_url: http://localhost:8000/v1
   temperature: 0.7
   top_p: 0.8                     # with top_k and presence_penalty: the model card's non-thinking settings
   top_k: 20
   presence_penalty: 1.5          # against endless repetition (runaway calls in the MuSiQue smoke test)
   thinking: false                # thinking off; turn on only for an explicit thinking ablation
-  # max_tokens is ONLY a runaway guard, not a cost knob. 4096 is a placeholder: set it from the
-  # pilot's output lengths so that fewer than 0.5% of calls per arm are truncated.
+  # max_tokens is ONLY a runaway guard, not a cost knob. At 4096 the pilot (docs/pilots.md) cut off 0 of 3084
+  # calls. Not lower: the pilot did not run the team candidates, which write the longest replies.
   max_tokens: 4096
   logprobs: 5                    # top-5 alternatives per token, for the H3 uncertainty features
   concurrency: 64                # requests in flight; also sets how many queries are open at once

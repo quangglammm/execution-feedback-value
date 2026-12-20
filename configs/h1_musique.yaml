@@ -5,16 +5,16 @@ data_path: data/musique/musique_ans_v1.0_dev.jsonl
 query_ids_file: configs/splits/musique_eval.json   # frozen, 850 queries (scripts/make_splits.py)
 
 model:
-  name: Qwen/Qwen3.5-9B          # FP8 weights, served by vLLM (OpenAI-compatible endpoint)
+  name: Qwen/Qwen3.5-4B          # FP8 weights, served by vLLM (OpenAI-compatible endpoint)
   base_url: http://localhost:8000/v1
   temperature: 0.7
   top_p: 0.8                     # with top_k and presence_penalty: the model card's non-thinking settings
   top_k: 20
   presence_penalty: 1.5          # against endless repetition (runaway calls in the MuSiQue smoke test)
   thinking: false
-  # max_tokens is ONLY a runaway guard. 4096 is a placeholder: set it from the MuSiQue pilot's
-  # output lengths (< 0.5% truncated calls per arm), separately from WorkBench.
-  max_tokens: 4096
+  # max_tokens is ONLY a runaway guard, set separately from WorkBench. At 8192 the pilot (docs/pilots.md) cut
+  # off 14 of 4696 calls (0.3%, limit 0.5%), all of them repetition loops.
+  max_tokens: 8192
   logprobs: 5
   concurrency: 64
 

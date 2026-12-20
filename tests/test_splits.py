@@ -55,6 +55,22 @@ def test_the_4b_pilot_differs_only_in_the_model_and_where_it_writes(benchmark):
     assert big == small
 
 
+@pytest.mark.parametrize(
+    "config, pilot",
+    {
+        "h1_workbench": "pilot_4b_workbench",
+        "h1_workbench_control": "pilot_4b_workbench",
+        "smoke_workbench": "pilot_4b_workbench",
+        "h1_musique": "pilot_4b_musique",
+        "smoke_musique": "pilot_4b_musique",
+    }.items(),
+)
+def test_every_run_uses_the_model_and_settings_that_were_piloted(config, pilot):
+    ours, piloted = (yaml.safe_load(Path(f"configs/{name}.yaml").read_text()) for name in (config, pilot))
+    for key in ("model", "candidate_params", "max_turns", "max_tool_chars"):
+        assert ours[key] == piloted[key], key
+
+
 def test_make_splits_keeps_the_smoke_queries_in_dev():
     queries = [Query(f"q{i}", "", "") for i in range(50)]
     splits = make_splits(queries, {"dev": 10, "control": 5, "eval": None})
