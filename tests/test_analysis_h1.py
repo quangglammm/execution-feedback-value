@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import partial
 
 import numpy as np
@@ -12,8 +13,15 @@ from feedback_value.analysis.cv import assign_folds, per_query_mean
 from feedback_value.analysis.decision import decide
 from feedback_value.analysis.features import query_features, step1_features
 from feedback_value.analysis.info_value import Settings, measure_info_value
-from feedback_value.analysis.outcomes import build_outcomes, fixed_arm_table, oracle
+from feedback_value.analysis.outcomes import (
+    build_outcomes,
+    fixed_arm_table,
+    oracle,
+    routing_gain,
+    same_seed_oracle,
+)
 from feedback_value.analysis.policies import choose, realized, tune_lambda
+from feedback_value.records import CANDIDATES
 from tests.synthetic import make_runs
 
 FAST = Settings(n_boot=500, n_folds=5, n_inner=3, seed=1)
@@ -40,7 +48,39 @@ def test_outcome_table_means_over_seeds():
 def test_oracle_and_fixed_arms_are_ordered():
     outcomes, _ = info_value(informative=True)
     table = fixed_arm_table(outcomes)
-    assert oracle(outcomes)["acc"] >= max(row["acc"] for row in table.values())
+    assert oracle(outcomes)["acc"].mean() >= max(row["acc"] for row in table.values())
+
+
+def equal_candidates(n_queries: int, n_seeds: int):
+    """Eight candidates that are all right half of the time, whatever the query: routing cannot help."""
+    rng = np.random.default_rng(0)
+    step1, episodes = make_runs(n_queries=n_queries, n_seeds=n_seeds)
+    one_arm = [e for e in episodes if e.candidate == "alone"]
+    episodes = [
+        replace(e, candidate=c, correct=bool(rng.random() < 0.5)) for c in CANDIDATES for e in one_arm
+    ]
+    return build_outcomes(step1, episodes)
+
+
+def test_perfect_routing_gains_nothing_when_all_candidates_are_equal():
+    outcomes = equal_candidates(n_queries=2000, n_seeds=4)
+    assert same_seed_oracle(outcomes) == pytest.approx(0.84, abs=0.02)  # luck, not skill
+    assert oracle(outcomes)["acc"].mean() == pytest.approx(0.5, abs=0.02)
+    gain = routing_gain(outcomes, n_boot=200, seed=0)
+    assert abs(gain["gain"]["point"]) < 0.03 and gain["same_seed_upper_limit"] > 0.3
+
+
+def test_perfect_routing_finds_a_real_gain():
+    """The right candidate (90%) depends on the query; always playing one gives about 55%."""
+    step1, episodes = make_runs(informative=True, n_queries=400)
+    gain = routing_gain(build_outcomes(step1, episodes), n_boot=200, seed=0)
+    assert gain["gain"]["ci90"][0] > 0.2
+    assert gain["gain"]["point"] <= gain["same_seed_upper_limit"]
+
+
+def test_one_seed_is_not_enough_for_the_oracle():
+    outcomes = equal_candidates(n_queries=10, n_seeds=1)
+    assert oracle(outcomes) is None and "skipped" in routing_gain(outcomes, n_boot=10, seed=0)
 
 
 # ---------------------------------------------------------------- the headline estimates
