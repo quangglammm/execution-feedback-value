@@ -27,7 +27,7 @@ if curl -sf "http://localhost:$PORT/health" >/dev/null; then
 else
   # --quantization fp8     FP8 weights, as in the paper's setup (needs an H100/L40S/4090-class GPU).
   # --max-model-len 32768  prompt + max_tokens must fit. WorkBench's tool specs alone are ~7.4k tokens and
-  #                        max_tokens reserves 4096 (8192 in the MuSiQue pilot), so 16384 would leave
+  #                        max_tokens reserves 4096 (8192 for MuSiQue), so 16384 would leave
   #                        under 5k for 12 tool turns.
   # --enable-prefix-caching  the branches share step 1 and the prompt (on by default in vLLM V1; kept explicit).
   # --enable-prompt-tokens-details  report cache hits as usage.prompt_tokens_details.cached_tokens; without
