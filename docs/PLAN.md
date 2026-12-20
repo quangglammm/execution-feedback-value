@@ -16,7 +16,7 @@ overview files (00 to 04); this file says how to build and run it.
 | Models | **Qwen3.5-4B** FP8, thinking off, on both benchmarks: the 9B piloted at 72% on WorkBench, above the 60% limit; the 4B at 55% and 43% (`docs/pilots.md`). Replication: **Gemma 4 E4B**, thinking off, chosen on 2026-12-20 before any run of it; Ministral 3 8B only if E4B cannot be served or pilots outside 40-60%. Upper regime: Qwen4-35B-A3B. |
 | Sampling | The model card's own settings for the mode we run. Qwen3.5-4B, non-thinking: temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5. The same for every candidate and both benchmarks. |
 | Candidates | K = 8, frozen on the dev split: alone, self-consistency, planner-executor, verifier, critic, two-level team, debate, random DAG. |
-| Inference | 5-fold CV grouped by query id; bootstrap over groups of related queries (B = 2000, fixed seed): the task template on WorkBench (69 templates x 10 tasks), questions linked by a shared single-hop fact on MuSiQue; one-sided alpha = 0.05. |
+| Inference | 5-fold CV grouped by query id, averaged over 10 fixed splits (since 2026-12-20, see `docs/control.md`); bootstrap over groups of related queries (B = 2000, fixed seed): the task template on WorkBench (69 templates x 10 tasks), questions linked by a shared single-hop fact on MuSiQue; one-sided alpha = 0.05. |
 | Test order | H1 first. H2 and H3 afterwards in a fixed order on the same runs (no extra alpha, no extra runs). H4 is an applied audit. |
 
 ## 2. Repository layout
@@ -26,11 +26,11 @@ overview files (00 to 04); this file says how to build and run it.
 | `feedback_value/records.py` | The contract: `Step1Record`, `EpisodeRecord`, `Tokens`, JSONL I/O. Both halves talk only through this. Edited by hand and rarely, with a `SCHEMA` bump. | done |
 | `feedback_value/runtime/` | Runs agents: LLM client with token ledger, agent loop, the eight continuations, benchmark environments (`envs/`), fault injection. Knows nothing about policies. | H1 done, rest planned |
 | `feedback_value/analysis/` | Reads records, never runs a model. `outcomes` (table), `features`, `policies` (learners, lambda tuning, fallback), `info_value` (CV, Delta_info, Delta_CL), `bootstrap`, `decision`, `cv`. | H1 done |
-| `feedback_value/h1/` | `run.py` (runs), `analyze.py` (CLI over `analysis/`). | done |
+| `feedback_value/h1/` | `run.py` (runs), `control.py` (positive control), `analyze.py` (CLI over `analysis/`). | done |
 | `feedback_value/h2/`, `h3/`, `h4/` | One thin `analyze.py` each, re-using `analysis/`; H4 also holds the baseline controllers (`manta.py`, `dynaflow.py`) and the single-agent curve runner. | planned |
 | `configs/` | One YAML per run (benchmark, model endpoint, N, R, seeds, guards). | H1 done |
 | `results/` | JSONL records and analysis JSON. Git-ignored. Append-only; analysis never edits records. | |
-| `docs/` | This plan, later `preregistration.md`. | |
+| `docs/` | This plan, `preregistration.md`, and the records of the pilots (`pilots.md`) and the control (`control.md`). | |
 | `tests/` | Offline only: fake LLM for the runtime, synthetic runs with known answers for the analysis. | H1 done |
 
 The rule that keeps the split clean: runtime code may import `records`; analysis code may import
@@ -50,7 +50,7 @@ numbers, not measured.
 | Reused | Runtime and `h1/run.py` as they are. |
 | Runs | About 60 dev queries per benchmark, single agent plus a few candidates, a few seeds: low thousands of episodes. Qwen3.5-9B first; 4B only if needed. |
 | Output | Per benchmark: `max_tokens` guard; single-agent accuracy; sigma-hat of per-query Delta; the model that lands in the 40-60% band. |
-| Done when | Each benchmark has a guard with under 0.5% truncated calls on the pilot; single-agent accuracy is in 40-60% (else switch to 4B, per the 60% rule); sigma-hat is at or below 0.25 on WorkBench (the power calculation in H1: SE about 1.1 points at N = 530, before the grouping of tasks by template); token totals agree with the server's own counters. |
+| Done when | Each benchmark has a guard with under 0.5% truncated calls on the pilot; single-agent accuracy is in 40-60% (else switch to 4B, per the 60% rule); sigma-hat is at or below 0.25 on WorkBench (the power calculation in H1: SE about 1.1 points at N = 530, before the grouping of tasks by template). **Missed:** both verifier pairs are at 0.33 to 0.42 (`docs/pilots.md`). It compares pairs of candidates, not the two policies, so `scripts/h1_sensitivity.py` replaces it: it simulates the whole rule at N = 530 (`docs/control.md`); token totals agree with the server's own counters. |
 
 ### M1. H1 runs on WorkBench, plus positive control
 
@@ -60,7 +60,8 @@ numbers, not measured.
 | Reused | `h1/run.py`, `runtime/faults.py`. |
 | Runs | About 17k branched episodes (530 queries x 8 candidates x R = 4, step-1 seeds as configured) and about 8.5k native (R = 2). Control: 100 other queries, a recoverable tool error in a random half, about 1,600 extra branched runs. |
 | Output | `results/h1/workbench.{step1,episodes}.jsonl`, `results/h1/workbench_control.*`. |
-| Done when | Every (query, candidate) cell has R seeds on the branch arm; truncation under 0.5% per arm; the control files are separate and each control query has both an injected and a clean half. |
+| Done when | Every (query, candidate) cell has R seeds on the branch arm; truncation under 0.5% per arm; the control files are separate, with the error injected into a random half of the control queries. |
+| Gate | The positive control passes. **Changed on 2026-12-20, after the first design failed:** the injected error did not change which candidate is best, so there was nothing to detect. The control now plants a signal of known size in those records (`docs/control.md`). It tests the analysis, not whether a runtime event can create a signal. |
 
 ### M2. MuSiQue closed pool
 
@@ -76,17 +77,17 @@ numbers, not measured.
 
 | | |
 |---|---|
-| New code | `docs/preregistration.md`; a small script that prints the frozen items (index hash, candidate list and prompts hash, B* rule, features, learners, fold seed). Analysis itself is implemented. |
+| New code | `docs/preregistration.md` (draft) and `scripts/frozen_items.py`, which prints the frozen items and checks them against the document. `scripts/check_run.py` checks a run without showing accuracy. Done. |
 | Reused | `python -m feedback_value.h1.analyze`. |
 | Output | `results/h1_workbench.json`, `results/h1_musique.json`: fixed arms, oracle, pi_OL, pi_CL with spends, Delta_info with bounds, Delta_CL, control, verdict. |
-| Done when | The pre-registration is committed before the confirmatory analysis is run on full data (the pilot and dev split may be analysed freely, to debug). WorkBench decides H1; MuSiQue is read the same way and reported beside it. The analysis is run once on the frozen data with the pre-registered seed. |
+| Done when | The pre-registration is committed before any evaluation query is run (the pilot and dev split may be analysed freely, to debug). WorkBench decides H1; MuSiQue is read the same way and reported beside it. The analysis is run once on the frozen data with the pre-registered seeds. |
 
 ### M4. H2 and H3 re-scoring (no new runs)
 
 | | |
 |---|---|
 | H2 new code | `h2/analyze.py`: K = 2 gate via `Outcomes.select(("alone", best_team))`, best team chosen in inner CV; two gates (alone vs self-consistency; alone vs best team); contrast 2 Delta_K2 - Delta_K8 with a paired bootstrap; routed share per arm; oracle shares. |
-| H3 new code | `h3/analyze.py`: three feature sets (full; without observation, via `step1_features(with_observation=False)`; uncertainty only, via `query_plus_uncertainty`), paired bootstrap of the differences. Needs the same fold seed and per-fold B* for all three, which `measure_info_value` already takes from the query-only router. MuSiQue variant: retrieved paragraphs vs BM25 scores only. |
+| H3 new code | `h3/analyze.py`: three feature sets (full; without observation, via `step1_features(with_observation=False)`; uncertainty only, via `query_plus_uncertainty`), paired bootstrap of the differences. Needs the same split seeds and per-fold B* for all three, which `measure_info_value` already takes from the query-only router. MuSiQue variant: retrieved paragraphs vs BM25 scores only. |
 | Reused | All of `analysis/`. |
 | Runs | None for the tests. H3 boundary cells (MATH-500, 150 x R = 3; Qwen4-35B-A3B on four benchmarks, 150 x R = 3) and PlanCraft (150 x R = 3) are M6. |
 | Done when | Tests run in the fixed order H1, H2, H3, and a test that H2 is skipped when H1 is not supported. Verified on synthetic data with known answers (a world where the K = 2 gate captures all the value, one where it cannot). |
@@ -134,7 +135,7 @@ numbers, not measured.
 - `uv run pytest` and `uv run ruff check . && uv run ruff format .` before every commit.
 - Records are append-only JSONL. Re-running an experiment resumes by skipping finished episodes.
 - Pre-registered and frozen: candidate list and prompts, B* rule and spend rule, query splits, embedder, learners and their
-  hyperparameters, fold seed, bootstrap seed and B, MuSiQue index hash, N per cell.
+  hyperparameters, split seeds, bootstrap seed and B, MuSiQue index hash, N per cell.
 - Splits are frozen id lists in `configs/splits/`, written by `scripts/make_splits.py`, and share no
   query: WorkBench 60 dev / 100 control / 530 eval (all 690 tasks), MuSiQue 100 dev / 850 eval. Dev is
   used for prompts, candidate design, smoke and pilot only.
@@ -151,5 +152,6 @@ numbers, not measured.
 | Spend rule compares pi_CL with the allowance B*, not with what pi_OL spent | pi_OL may also spend B*, but often does best with a cheap fixed arm. When that is `alone`, any escalation costs more, so the earlier rule ("pi_OL spent at least as much") rejected nearly every true gain in simulation (0-6% accepted at +13 to +18 points when `alone` or no arm was best). The new rule accepted 98-100% of them, with 2 false positives in 240 worlds where step 1 is useless |
 | Bootstrap resamples groups, not single queries | Tasks from one template tend to gain or lose together; treating them as independent makes the interval too narrow |
 | CV folds are grouped by query, not by template | Both routers may then learn a template from its other tasks, which is how a deployed router would meet them. Results are for new tasks of known templates |
+| Delta_info is averaged over 10 splits | On 100 queries the split alone moved it between -4.3 and +3.3 points |
 | Bootstrap uses out-of-fold per-query differences | Does not refit models in each draw (that would need nested CV); the interval is conditional on the CV procedure |
 | Hashing embedder by default | Stateless: nothing to leak across folds, runs offline |

@@ -3,7 +3,8 @@
 #
 #   bash scripts/serve_and_smoke.sh smoke [N]   # smoke test, N queries per benchmark (default 10)
 #   bash scripts/serve_and_smoke.sh pilot [4b]  # M0 pilot on both benchmarks + pilot report (default: the 9B)
-#   bash scripts/serve_and_smoke.sh control     # fault-injection positive control + its analysis
+#   bash scripts/serve_and_smoke.sh control     # fault-injection run + the positive control built on it
+#   bash scripts/serve_and_smoke.sh h1 [musique] # the full H1 run (default: workbench), checked but NOT analysed
 #
 # Run the stages in this order and send back each tarball.
 #
@@ -27,7 +28,13 @@ case "$STAGE" in
       *) echo "unknown pilot model $2 (9b | 4b)"; exit 2 ;;
     esac
     CONFIG="configs/${PILOT}_workbench.yaml" ;;
-  *) echo "unknown stage $STAGE (smoke | pilot | control)"; exit 2 ;;
+  h1)
+    BENCH="${2:-workbench}"
+    case "$BENCH" in workbench | musique) ;; *) echo "unknown benchmark $BENCH (workbench | musique)"; exit 2 ;; esac
+    CONFIG="configs/h1_$BENCH.yaml"
+    # The evaluation queries are run once, so refuse if anything differs from the pre-registration.
+    uv run python scripts/frozen_items.py --check docs/preregistration.md || exit 1 ;;
+  *) echo "unknown stage $STAGE (smoke | pilot | control | h1)"; exit 2 ;;
 esac
 # Serve the model the stage's config asks for (a stage's two benchmarks use the same one).
 MODEL="$(sed -n 's/^  name: *\([^ ]*\).*/\1/p' "$CONFIG")"
@@ -89,12 +96,17 @@ case "$STAGE" in
     done ;;
   control)
     uv run python -m feedback_value.h1.run --config configs/h1_workbench_control.yaml || status=1
-    # No main H1 run exists yet, so the control files stand in for both. Read two lines of the report:
-    # "positive control" (all 100 queries) and "perfect routing" (only the 50 without an injected error).
-    # The verdict line means nothing here.
     c=results/h1/workbench_control
-    uv run python -m feedback_value.h1.analyze --step1 $c.step1.jsonl --episodes $c.episodes.jsonl \
-      --control-step1 $c.step1.jsonl --control-episodes $c.episodes.jsonl --out $c.json || status=1 ;;
+    uv run python scripts/check_run.py --config configs/h1_workbench_control.yaml || status=1
+    uv run python -m feedback_value.h1.control --step1 $c.step1.jsonl --episodes $c.episodes.jsonl \
+      --out results/h1/control.json || status=1 ;;
+  h1)
+    # A failed episode is not recorded, so a second pass runs only what the first one missed.
+    for _ in 1 2; do
+      status=0
+      uv run python -m feedback_value.h1.run --config "$CONFIG" || status=1
+      uv run python scripts/check_run.py --config "$CONFIG" && break || status=1
+    done ;;
 esac
 
 tar czf "results-$(date +%Y%m%d-%H%M%S).tar.gz" results/
