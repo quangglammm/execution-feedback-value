@@ -1,5 +1,7 @@
 # Running on a rented GPU
 
+To do a run step by step, follow [gpu-walkthrough.md](gpu-walkthrough.md). This page holds the choices and reasons.
+
 One pod, one command, then the pod stops itself. Results are copied to your own storage while the command
 runs, so losing the pod loses at most the last few minutes, and a new pod resumes from that copy.
 
@@ -60,8 +62,10 @@ Then start the pod again (`runpodctl pod start POD_ID`; its port may change) and
     FV_REMOTE=gdrive:efv/smoke-5 FV_AFTER=keep bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh smoke 10
     FV_REMOTE=gdrive:efv/pilot-1 FV_AFTER=delete bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh pilot
     FV_REMOTE=gdrive:efv/pilot-4b-1 FV_AFTER=delete bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh pilot 4b
+    FV_REMOTE=gdrive:efv/control-1 bash scripts/gpu/run.sh \
+      bash -c "bash scripts/serve_and_smoke.sh smoke 10 && bash scripts/serve_and_smoke.sh control"
 
-`FV_AFTER=keep` leaves the pod running and billing, for reading the smoke before starting the pilot.
+The last one starts the positive control only if the smoke test passes. `FV_AFTER=keep` leaves the pod running and billing, for reading the smoke before starting the pilot.
 Use a new `FV_REMOTE` folder whenever prompts, sampling or the model change, and a fresh `results/` with it:
 a run skips every episode it finds already recorded. The settings are listed at the top of `run.sh`.
 

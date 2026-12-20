@@ -53,9 +53,10 @@ See [docs/data.md](docs/data.md) for sources and pinned versions.
 
 ## Smoke test and M0 pilot (needs a model endpoint)
 
-To rent a GPU for this, see [docs/gpu.md](docs/gpu.md): which one, what it costs, and how the pod stops itself.
+To rent a GPU for this, follow [docs/gpu-walkthrough.md](docs/gpu-walkthrough.md) step by step;
+[docs/gpu.md](docs/gpu.md) says which GPU, what it costs, and how the pod stops itself.
 
-    bash scripts/serve_and_smoke.sh smoke 10   # on the GPU box: serve vLLM, smoke test both benchmarks, tar results/
+    bash scripts/serve_and_smoke.sh smoke 10   # on the GPU box: serve vLLM, smoke test both benchmarks and arms
     bash scripts/serve_and_smoke.sh pilot      # M0 pilot on both benchmarks + pilot report (Qwen3.5-9B)
     bash scripts/serve_and_smoke.sh pilot 4b   # the same with Qwen3.5-4B, into results/pilot_4b/
     bash scripts/serve_and_smoke.sh control    # fault-injection positive control + its analysis
