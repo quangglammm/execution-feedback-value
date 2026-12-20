@@ -15,6 +15,7 @@ than a router that sees only the query.
 | `feedback_value/analysis/` | Offline analysis: outcome table, features, policies, matched budget, CV, bootstrap, decision rule |
 | `feedback_value/h1/` | `run.py` runs H1; `analyze.py` analyses it |
 | `scripts/` | Smoke test, pilot report, MuSiQue check and download, the GPU-box script |
+| `scripts/gpu/` | Set up a rented GPU pod; run a command there, upload the results and stop the pod |
 | `configs/` | One YAML per run (`h1_*`, `pilot_*`, `smoke_*`) |
 | `docs/PLAN.md` | Plan for the whole paper (H1 to H4), milestones and done-criteria |
 | `tests/` | Offline tests (fake LLM, synthetic runs with known answers) |
@@ -51,6 +52,8 @@ See [docs/data.md](docs/data.md) for sources and pinned versions.
     FV_WORKBENCH=data/workbench uv run --group workbench pytest tests/test_workbench_real.py
 
 ## Smoke test and M0 pilot (needs a model endpoint)
+
+To rent a GPU for this, see [docs/gpu.md](docs/gpu.md): which one, what it costs, and how the pod stops itself.
 
     bash scripts/serve_and_smoke.sh smoke 10   # on the GPU box: serve vLLM, smoke test both benchmarks, tar results/
     bash scripts/serve_and_smoke.sh pilot      # M0 pilot on both benchmarks + pilot report
