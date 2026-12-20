@@ -16,15 +16,21 @@ cd "$(dirname "$0")/.."
 
 STAGE="${1:-smoke}"
 N="${2:-10}"
-MODEL="Qwen/Qwen3.5-9B"
 PILOT="pilot" # names the pilot's configs (configs/<PILOT>_<benchmark>.yaml) and its folder (results/<PILOT>/)
-if [ "$STAGE" = pilot ]; then
-  case "${2:-9b}" in
-    9b) ;;
-    4b) MODEL="Qwen/Qwen3.5-4B" PILOT="pilot_4b" ;;
-    *) echo "unknown pilot model $2 (9b | 4b)"; exit 2 ;;
-  esac
-fi
+case "$STAGE" in
+  smoke) CONFIG="configs/smoke_workbench.yaml" ;;
+  control) CONFIG="configs/h1_workbench_control.yaml" ;;
+  pilot)
+    case "${2:-9b}" in
+      9b) ;;
+      4b) PILOT="pilot_4b" ;;
+      *) echo "unknown pilot model $2 (9b | 4b)"; exit 2 ;;
+    esac
+    CONFIG="configs/${PILOT}_workbench.yaml" ;;
+  *) echo "unknown stage $STAGE (smoke | pilot | control)"; exit 2 ;;
+esac
+# Serve the model the stage's config asks for (a stage's two benchmarks use the same one).
+MODEL="$(sed -n 's/^  name: *\([^ ]*\).*/\1/p' "$CONFIG")"
 PORT=8000
 LOG="results/vllm.log"
 mkdir -p results
@@ -83,11 +89,12 @@ case "$STAGE" in
     done ;;
   control)
     uv run python -m feedback_value.h1.run --config configs/h1_workbench_control.yaml || status=1
-    # No main H1 run exists yet, so the control files stand in for both; read the "control" section.
+    # No main H1 run exists yet, so the control files stand in for both. Read two lines of the report:
+    # "positive control" (all 100 queries) and "perfect routing" (only the 50 without an injected error).
+    # The verdict line means nothing here.
     c=results/h1/workbench_control
     uv run python -m feedback_value.h1.analyze --step1 $c.step1.jsonl --episodes $c.episodes.jsonl \
       --control-step1 $c.step1.jsonl --control-episodes $c.episodes.jsonl --out $c.json || status=1 ;;
-  *) echo "unknown stage $STAGE (smoke | pilot | control)"; exit 2 ;;
 esac
 
 tar czf "results-$(date +%Y%m%d-%H%M%S).tar.gz" results/

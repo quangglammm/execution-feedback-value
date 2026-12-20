@@ -26,7 +26,7 @@ from feedback_value.analysis.outcomes import (
     best_fixed_arm,
     build_outcomes,
     fixed_arm_table,
-    oracle,
+    routing_gain,
     single_benchmark,
 )
 from feedback_value.records import read_episodes, read_step1
@@ -74,7 +74,7 @@ def run_pipeline(step1, episodes, s: Settings, embedder: str, benchmark: str) ->
         "settings": vars(s) | {"embedder": embedder},
         "fixed_arms": table,
         "best_fixed_arm": best_fixed_arm(table),
-        "oracle": oracle(branch),
+        "perfect_routing": routing_gain(branch, s.n_boot, s.seed),
         "pi_ol": summarize_policy(info, "ol"),
         "pi_cl": summarize_policy(info, "cl"),
         "budget_B_star_per_fold": {str(k): v for k, v in info.budgets.items()},
@@ -131,6 +131,17 @@ def pts(x: float) -> str:
     return f"{100 * x:+.1f}"
 
 
+def format_routing_gain(perfect: dict) -> str:
+    upper = f"at most {pts(perfect['same_seed_upper_limit'])} (picked and scored on the same seeds)"
+    if "gain" not in perfect:
+        return f"perfect routing over the best fixed arm: {upper}; split-seed estimate {perfect['skipped']}"
+    low, high = perfect["gain"]["ci90"]
+    return (
+        f"perfect routing over the best fixed arm: {pts(perfect['gain']['point'])} points"
+        f"   90% CI [{pts(low)}, {pts(high)}]   {upper}"
+    )
+
+
 def format_report(r: dict) -> str:
     d, dec = r["delta_info"], r["decision"]
     lines = [
@@ -141,12 +152,15 @@ def format_report(r: dict) -> str:
     ]
     for name, row in r["fixed_arms"].items():
         lines.append(f"  fixed {name:<12}{row['acc']:>8.3f}{row['cost']:>10.0f}")
+    perfect = r["perfect_routing"]
+    if "gain" in perfect:
+        lines.append(f"  oracle{'':<11}{perfect['oracle_acc']:>8.3f}{perfect['oracle_cost']:>10.0f}")
     lines += [
-        f"  oracle{'':<11}{r['oracle']['acc']:>8.3f}{r['oracle']['cost']:>10.0f}",
         f"  pi_OL{'':<12}{r['pi_ol']['acc']:>8.3f}{r['pi_ol']['spend']:>10.0f}",
         f"  pi_CL{'':<12}{r['pi_cl']['acc']:>8.3f}{r['pi_cl']['spend']:>10.0f}",
         "",
         f"best fixed arm: {r['best_fixed_arm']}",
+        format_routing_gain(perfect),
         f"Delta_info = {pts(d['point'])} points   one-sided 95% lower bound {pts(d['lower95_one_sided'])}"
         f"   90% CI [{pts(d['ci90'][0])}, {pts(d['ci90'][1])}]",
         f"resampled {d['n_groups']} groups of related queries",

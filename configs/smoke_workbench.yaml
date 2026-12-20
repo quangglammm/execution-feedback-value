@@ -1,13 +1,13 @@
-# Smoke test on WorkBench: 10 queries, all 8 candidates, R = 1, branch arm.
+# Smoke test on WorkBench: 10 queries, all 8 candidates, R = 1, both arms, a third of the queries with an injected error.
 # Run: uv run python scripts/smoke.py --config configs/smoke_workbench.yaml -n 10
-# scripts/smoke.py overrides limit, arms, candidates, seeds and output paths; the model block is used as is.
+# scripts/smoke.py overrides limit, arms, candidates, seeds, injected errors and output paths; the model block is used as is.
 benchmark: workbench
 data_path: data/workbench/data/processed/tasks_and_outcomes
 query_seed: 7                    # same shuffle as the pilot config: the smoke queries are the first N pilot queries
 limit: 10
 
 model:
-  name: Qwen/Qwen3.5-9B
+  name: Qwen/Qwen3.5-4B
   base_url: http://localhost:8000/v1
   temperature: 0.7
   top_p: 0.8                     # with top_k and presence_penalty: the model card's non-thinking settings

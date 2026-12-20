@@ -9,7 +9,7 @@ cd "$(dirname "$0")/../.."
 source scripts/gpu/env.sh
 
 VLLM_VERSION="${FV_VLLM_VERSION:-0.35.0}" # pinned, so that every box of one experiment serves the same way
-MODEL="${FV_MODEL:-Qwen/Qwen3.5-9B}"
+MODEL="${FV_MODEL:-Qwen/Qwen3.5-4B}" # the model of the H1, control and smoke configs
 WORKBENCH_COMMIT=49c7dfd00c03d384ec59ea57374f50b766aa5613 # docs/data.md
 
 mkdir -p "$WORK/bin"
