@@ -8,8 +8,9 @@ export RCLONE_CONFIG="${RCLONE_CONFIG:-$WORK/rclone.conf}"
 export PATH="$WORK/bin:$PATH:$WORK/vllm-env/bin" # vllm-env last: its python must not shadow others
 
 # SSH sessions do not always get the variables Runpod gives the container, so read them from process 1.
+# Only when unset: the tests set one to empty to mean "not on a pod", also when they run on a real pod.
 for name in RUNPOD_POD_ID RUNPOD_API_KEY; do
-  if [ -z "${!name:-}" ] && [ -r /proc/1/environ ]; then
+  if [ -z "${!name+set}" ] && [ -r /proc/1/environ ]; then
     value="$(tr '\0' '\n' </proc/1/environ | sed -n "s/^$name=//p")"
     if [ -n "$value" ]; then export "$name=$value"; fi
   fi
