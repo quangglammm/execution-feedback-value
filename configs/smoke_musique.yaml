@@ -14,9 +14,9 @@ model:
   top_k: 20
   presence_penalty: 1.5          # against endless repetition (runaway calls in the MuSiQue smoke test)
   thinking: false
-  max_tokens: 4096               # generous: smoke should not truncate; the pilot sets the real guard
+  max_tokens: 8192               # as in the MuSiQue pilot: 4096 truncated 4 of 642 calls in smoke-musique-4
   logprobs: 5
-  concurrency: 16
+  concurrency: 64                # same load as the pilot and H1; for the L40S, too high for a Colab L4
 
 candidate_params:
   sc_m: 3
