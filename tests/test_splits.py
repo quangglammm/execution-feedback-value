@@ -15,9 +15,11 @@ from scripts.make_splits import make_splits
 SIZES = {"workbench": {"dev": 60, "control": 100, "eval": 530}, "musique": {"dev": 100, "eval": 850}}
 USED_BY = {
     "pilot_workbench": "workbench_dev",
+    "pilot_4b_workbench": "workbench_dev",
     "h1_workbench_control": "workbench_control",
     "h1_workbench": "workbench_eval",
     "pilot_musique": "musique_dev",
+    "pilot_4b_musique": "musique_dev",
     "h1_musique": "musique_eval",
 }
 
@@ -40,6 +42,17 @@ def test_each_config_runs_exactly_its_split(config, name):
     ids = split(name)
     data = [Query(i, "", "") for i in sorted([*ids, "some-other-query"])]
     assert [q.id for q in select_queries(data, cfg)] == ids
+
+
+@pytest.mark.parametrize("benchmark", SIZES)
+def test_the_4b_pilot_differs_only_in_the_model_and_where_it_writes(benchmark):
+    big = yaml.safe_load(Path(f"configs/pilot_{benchmark}.yaml").read_text())
+    small = yaml.safe_load(Path(f"configs/pilot_4b_{benchmark}.yaml").read_text())
+    assert (big["model"].pop("name"), small["model"].pop("name")) == ("Qwen/Qwen3.5-9B", "Qwen/Qwen3.5-4B")
+    # A shared file would make the 4B run skip every episode the 9B already finished.
+    files_big, files_small = ({path for path in cfg.pop("output").values() if path} for cfg in (big, small))
+    assert len(files_big) == len(files_small) and not files_big & files_small
+    assert big == small
 
 
 def test_make_splits_keeps_the_smoke_queries_in_dev():

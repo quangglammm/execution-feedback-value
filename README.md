@@ -56,7 +56,8 @@ See [docs/data.md](docs/data.md) for sources and pinned versions.
 To rent a GPU for this, see [docs/gpu.md](docs/gpu.md): which one, what it costs, and how the pod stops itself.
 
     bash scripts/serve_and_smoke.sh smoke 10   # on the GPU box: serve vLLM, smoke test both benchmarks, tar results/
-    bash scripts/serve_and_smoke.sh pilot      # M0 pilot on both benchmarks + pilot report
+    bash scripts/serve_and_smoke.sh pilot      # M0 pilot on both benchmarks + pilot report (Qwen3.5-9B)
+    bash scripts/serve_and_smoke.sh pilot 4b   # the same with Qwen3.5-4B, into results/pilot_4b/
     bash scripts/serve_and_smoke.sh control    # fault-injection positive control + its analysis
     uv run python scripts/smoke.py --config configs/smoke_workbench.yaml -n 10    # if a server is already up
 

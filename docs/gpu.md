@@ -59,6 +59,7 @@ Then start the pod again (`runpodctl pod start POD_ID`; its port may change) and
 
     FV_REMOTE=gdrive:efv/smoke-5 FV_AFTER=keep bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh smoke 10
     FV_REMOTE=gdrive:efv/pilot-1 FV_AFTER=delete bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh pilot
+    FV_REMOTE=gdrive:efv/pilot-4b-1 FV_AFTER=delete bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh pilot 4b
 
 `FV_AFTER=keep` leaves the pod running and billing, for reading the smoke before starting the pilot.
 Use a new `FV_REMOTE` folder whenever prompts, sampling or the model change, and a fresh `results/` with it:
