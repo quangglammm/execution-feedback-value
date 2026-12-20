@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# On the rented GPU box: serve Qwen3.5-9B with vLLM, run one stage of M0, tar results/.
+# On the rented GPU box: serve Qwen3.5 with vLLM, run one stage of M0, tar results/.
 #
 #   bash scripts/serve_and_smoke.sh smoke [N]   # smoke test, N queries per benchmark (default 10)
-#   bash scripts/serve_and_smoke.sh pilot       # M0 pilot on both benchmarks + pilot report
+#   bash scripts/serve_and_smoke.sh pilot [4b]  # M0 pilot on both benchmarks + pilot report (default: the 9B)
 #   bash scripts/serve_and_smoke.sh control     # fault-injection positive control + its analysis
 #
 # Run the stages in this order and send back each tarball.
@@ -17,13 +17,23 @@ cd "$(dirname "$0")/.."
 STAGE="${1:-smoke}"
 N="${2:-10}"
 MODEL="Qwen/Qwen3.5-9B"
+PILOT="pilot" # names the pilot's configs (configs/<PILOT>_<benchmark>.yaml) and its folder (results/<PILOT>/)
+if [ "$STAGE" = pilot ]; then
+  case "${2:-9b}" in
+    9b) ;;
+    4b) MODEL="Qwen/Qwen3.5-4B" PILOT="pilot_4b" ;;
+    *) echo "unknown pilot model $2 (9b | 4b)"; exit 2 ;;
+  esac
+fi
 PORT=8000
 LOG="results/vllm.log"
 mkdir -p results
 
 started_server=""
 if curl -sf "http://localhost:$PORT/health" >/dev/null; then
-  echo "vLLM already running on :$PORT, reusing it"
+  curl -sf "http://localhost:$PORT/v1/models" | grep -F "\"$MODEL\"" >/dev/null ||
+    { echo "the server on :$PORT does not serve $MODEL; stop it first"; exit 1; }
+  echo "vLLM already running on :$PORT with $MODEL, reusing it"
 else
   # --quantization fp8     FP8 weights, as in the paper's setup (needs an H100/L40S/4090-class GPU).
   # --max-model-len 32768  prompt + max_tokens must fit. WorkBench's tool specs alone are ~7.4k tokens and
@@ -65,11 +75,11 @@ case "$STAGE" in
     done ;;
   pilot)
     for bench in workbench musique; do
-      uv run python -m feedback_value.h1.run --config "configs/pilot_$bench.yaml" || status=1
-      guard="$(sed -n 's/^ *max_tokens: *\([0-9]*\).*/\1/p' "configs/pilot_$bench.yaml")"
+      uv run python -m feedback_value.h1.run --config "configs/${PILOT}_$bench.yaml" || status=1
+      guard="$(sed -n 's/^ *max_tokens: *\([0-9]*\).*/\1/p' "configs/${PILOT}_$bench.yaml")"
       uv run python scripts/pilot_report.py --max-tokens "$guard" \
-        --step1 "results/pilot/$bench.step1.jsonl" --episodes "results/pilot/$bench.episodes.jsonl" \
-        --out "results/pilot/$bench.report.json" || status=1
+        --step1 "results/$PILOT/$bench.step1.jsonl" --episodes "results/$PILOT/$bench.episodes.jsonl" \
+        --out "results/$PILOT/$bench.report.json" || status=1
     done ;;
   control)
     uv run python -m feedback_value.h1.run --config configs/h1_workbench_control.yaml || status=1
