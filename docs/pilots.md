@@ -49,6 +49,21 @@ Wrong WorkBench attempts that ended right, both models: 0 of 44 with a wrong del
 takes these back), 3 of 28 with a wrong create or update, 3 of 11 where an action was only missing. The zero is
 partly built in: the grader compares databases, so a wrong change that cannot be taken back cannot end right.
 
+## The same replay on new queries
+
+The positive control ran the 4B on 100 other WorkBench queries (R = 4). On the 50 without an injected error:
+
+| WorkBench, 4B | Pilot, 60 queries | Control, 50 queries |
+|---|---|---|
+| check 1, after step 1 | +3.3 +- 3.9 | +6.0 +- 3.2 |
+| check 2, after the attempt | -15.0 +- 4.3 | **-3.0 +- 3.8** |
+| right before check 2: rejected, then broken | 43 of 70, 23 | 62 of 88, 18 |
+| wrong before check 2: rejected, then fixed | 44 of 50, 5 | 101 of 112, 12 |
+| wrong delete, send or chart that ended right | 0 of 32 | 0 of 52 |
+
+The false rejections repeat. The 15-point loss does not, so it should not be quoted alone. The replay command for
+this table is the one above with `results/control-1/h1` as the folder.
+
 ## Limits
 
 Two seeds, three of the eight candidates, dev queries only. The native arm and fault injection have not run on

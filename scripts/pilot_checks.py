@@ -2,6 +2,9 @@
 
     uv run --group workbench python scripts/pilot_checks.py results/pilot-1/pilot results/pilot-4b-1/pilot_4b
 
+A folder may also hold the positive control (results/control-1/h1). Its queries with an injected error are
+skipped.
+
 The `verifier` candidate is reviewed twice: once after step 1, and once after the solver's attempt. The
 records only hold the final score. Here we score the attempt as it stood just before check 2, so that
 
@@ -24,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
+from feedback_value.records import read_step1
 from feedback_value.runtime.agent import execute_tool_call
 from feedback_value.runtime.continuations import verdict_is_fail
 from feedback_value.runtime.envs import musique, workbench
@@ -108,9 +112,15 @@ def effect(after: dict, before: dict) -> str:
 def report(path: Path, benchmark: str, score, queries: dict, make_env) -> None:
     alone, before, final = {}, {}, {}
     counts, mistakes = Counter(), {}
-    for line in (path / f"{benchmark}.transcripts.jsonl").read_text().splitlines():
+    injected = {
+        r.query_id for f in path.glob(f"{benchmark}*.step1.jsonl") for r in read_step1(f) if r.fault_injected
+    }
+    lines = [t for f in path.glob(f"{benchmark}*.transcripts.jsonl") for t in f.read_text().splitlines()]
+    if not lines:
+        return
+    for line in lines:
         transcript = json.loads(line)
-        if transcript["candidate"] not in ("alone", "verifier"):
+        if transcript["candidate"] not in ("alone", "verifier") or transcript["query_id"] in injected:
             continue
         was_right, is_right, mistake = score(transcript, queries, make_env)
         if is_right != transcript["correct"]:
