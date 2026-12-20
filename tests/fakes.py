@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 
 from feedback_value.runtime.envs.base import Benchmark, Query, ToolOutcome
 from feedback_value.runtime.llm import FakeLLM, FakeReply
+from feedback_value.runtime.telemetry import P_TRUE_PROMPT
 
 READ = {
     "type": "function",
@@ -86,6 +88,8 @@ def call(name: str, **args) -> FakeReply:
 
 def script(messages: list[dict], tools: list[dict] | None, seed: int) -> str | FakeReply:
     """Helpers answer with text. Anyone who can act reads, then writes done=yes, then says so."""
+    if messages[-1]["content"] == P_TRUE_PROMPT:  # the one-token P(True) call: "True", with its logprobs
+        return FakeReply("True", token_logprobs=[["True", math.log(0.8), [["True", math.log(0.8)]]]])
     system = messages[0]["content"].lower()
     helper_text = {
         "planner": "1. read a. 2. write done=yes.",

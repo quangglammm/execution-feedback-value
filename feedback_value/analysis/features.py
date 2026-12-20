@@ -11,6 +11,7 @@ optional (`uv sync --group embed`); they are also fit-free, so the same holds.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from functools import lru_cache
 
@@ -75,36 +76,75 @@ def observation_features(records: Sequence[Step1Record], embed: Embedder = hashi
     return np.hstack([text, flags])
 
 
-def uncertainty_features(records: Sequence[Step1Record]) -> np.ndarray:
+def token_stats(token_logprobs: list[list] | None) -> tuple[float | None, float | None, float | None]:
+    """Sequence logprob, lowest token logprob and highest token entropy of one generated reply.
+
+    `token_logprobs` is one [token, logprob, [[alternative, logprob], ...]] per generated token.
+    The sequence logprob is the sum over the sampled tokens (the log of the maximum-sequence-probability
+    estimator). The entropy of a token is taken over its alternatives renormalised to sum to 1, in nats:
+    the same definition as `logprob_stats` in runtime/llm.py (which stores the mean as `entropy_mean`),
+    written again here because analysis may not import runtime. Tokens without alternatives are skipped
+    for the entropy. None or an empty list gives all three as None.
+    """
+    if not token_logprobs:
+        return None, None, None
+    logprobs = [tok[1] for tok in token_logprobs]
+    entropies = []
+    for _, _, alternatives in token_logprobs:
+        alts = [alt[1] for alt in alternatives or []]
+        if alts:
+            top = max(alts)
+            weights = [math.exp(a - top) for a in alts]
+            total = sum(weights)
+            # w == 0 (a hugely unlikely alternative) adds nothing; skipping it avoids log(0)
+            entropies.append(-sum((w / total) * math.log(w / total) for w in weights if w > 0))
+    return sum(logprobs), min(logprobs), max(entropies) if entropies else None
+
+
+def uncertainty_features(records: Sequence[Step1Record], with_probe: bool = False) -> np.ndarray:
     """The agent's own uncertainty at step 1, and nothing from the environment.
 
-    Five values (token logprob mean, token entropy mean, verbalized confidence, hedge rate,
-    entity-in-context as 0/1), then five 0/1 missing indicators, one per value.
+    Seven values, then seven 0/1 missing indicators in the same order:
+    token logprob mean, token entropy mean, hedge rate, sequence logprob, lowest token logprob,
+    highest token entropy, p_true.
+
+    All but p_true come from the step-1 call itself (its logprobs and its text) and cost nothing extra.
+    A policy that uses p_true must be charged `p_true_tokens`. The charging happens where budgets are
+    matched, not here.
+
+    `with_probe` adds verbalized confidence and entity-in-context (0/1) after p_true, for a side analysis
+    only. The probe is asked AFTER the tool has answered, so these two carry information from the
+    environment, which H3's uncertainty-only selector must not have. They also cost `probe_tokens`.
 
     entity-in-context is treated as missing on WorkBench: there the "entity" is a value the probe
     paraphrases ("20.86" for 20.857142857142858, or a whole sentence), so it measures the probe's
     wording rather than the agent's grounding. It stays a feature on MuSiQue.
 
-    A missing value (no logprobs served, no probe run, no entity or no observation) becomes 0 with
-    its indicator set. We do not impute the training mean: that would need fitting on the training
-    fold, while this stays stateless, so it cannot leak across folds and the indicator lets the
-    learner treat "missing" as its own level. If probe features are used, charge `probe_tokens`.
+    A missing value (no logprobs served, no side call run, no entity or no observation, or a record
+    from before schema 4) becomes 0 with its indicator set. We do not impute the training mean: that would
+    need fitting on the training fold, while this stays stateless, so it cannot leak across folds and
+    the indicator lets the learner treat "missing" as its own level. A real 0 (p_true of 0.0) is not missing.
+
+    The sequence logprob enters as -log(1 + |x|). Raw, it can be around -50 while the rest sit near 0-2, and
+    the logistic and ridge learners do not standardise their inputs. A fixed transform keeps the order and
+    needs no fitting, so it cannot leak across folds.
     """
-    values = np.array(
-        [
-            [
-                np.nan if x is None else float(x)
-                for x in (
-                    r.logprob_mean,
-                    r.entropy_mean,
-                    r.verbalized_confidence,
-                    r.hedge_rate,
-                    r.entity_in_context if r.benchmark != "workbench" else None,
-                )
-            ]
-            for r in records
+    rows = []
+    for r in records:
+        sequence_logprob, lowest_logprob, highest_entropy = token_stats(r.token_logprobs)
+        row = [
+            r.logprob_mean,
+            r.entropy_mean,
+            r.hedge_rate,
+            None if sequence_logprob is None else -math.log1p(-sequence_logprob),
+            lowest_logprob,
+            highest_entropy,
+            r.p_true,
         ]
-    ).reshape(len(records), 5)
+        if with_probe:
+            row += [r.verbalized_confidence, r.entity_in_context if r.benchmark != "workbench" else None]
+        rows.append([np.nan if x is None else float(x) for x in row])
+    values = np.array(rows).reshape(len(records), 9 if with_probe else 7)
     missing = np.isnan(values).astype(float)
     return np.hstack([np.nan_to_num(values), missing])
 

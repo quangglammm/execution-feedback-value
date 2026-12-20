@@ -193,11 +193,14 @@ def test_no_acting_note_when_nothing_is_hidden():
     assert acting_note([]) == ""
 
 
-def test_only_the_step1_call_asks_for_logprobs():
+def test_only_step1_and_p_true_ask_for_logprobs_and_only_p_true_for_its_own_limit():
     llm = fake_llm()
     step1, s1 = asyncio.run(run_step1(QUERY, FakeEnv(), llm, 0, benchmark="fake", max_tool_chars=2000))
     asyncio.run(run_episode("debate", s1, llm, 1, Params(), query=QUERY, benchmark="fake", step1=step1))
-    assert llm.asked_logprobs[0] and not any(llm.asked_logprobs[1:]) and len(llm.asked_logprobs) > 3
+    # calls in order: step 1, the probe, P(True), then the continuation
+    assert llm.asked_logprobs[:3] == [True, False, True] and len(llm.asked_logprobs) > 5
+    assert not any(llm.asked_logprobs[3:])
+    assert llm.asked_max_tokens[:3] == [None, None, 1] and not any(llm.asked_max_tokens[3:])
 
 
 def test_transcripts_hold_every_agents_chat_once(tmp_path):

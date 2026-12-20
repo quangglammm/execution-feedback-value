@@ -2,7 +2,8 @@
 
 Everything the experiment needs from a call: the text, any tool calls, and an exact token count.
 `max_tokens` is only a runaway guard: a call that hits it comes back with finish_reason "length"
-and the caller counts it as truncated. It is never used to steer cost.
+and the caller counts it as truncated. It is never used to steer cost. The one exception is a call that
+asks for its own `max_tokens` (the one-token P(True) call): that limit is the answer's size, not a guard.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ class Reply:
     finish_reason: str = "stop"  # "length" = cut off by the max_tokens guard
     logprob_mean: float | None = None
     entropy_mean: float | None = None
+    # Token by token: [token, logprob, [[alternative, logprob], ...]] as plain lists, so it is saved as it is.
+    token_logprobs: list[list] | None = None
 
     def message(self) -> dict:
         """This reply as an assistant message, ready to append to the history."""
@@ -45,8 +48,15 @@ class Reply:
 
 
 class LLM(Protocol):
+    # `max_tokens` replaces the configured runaway guard for this one call; None keeps the guard.
     async def chat(
-        self, messages: list[dict], *, seed: int, tools: list[dict] | None = None, logprobs: bool = False
+        self,
+        messages: list[dict],
+        *,
+        seed: int,
+        tools: list[dict] | None = None,
+        logprobs: bool = False,
+        max_tokens: int | None = None,
     ) -> Reply: ...
 
 
@@ -89,7 +99,13 @@ class OpenAICompatLLM:
         self._client = AsyncOpenAI(base_url=base_url, api_key=api_key, max_retries=0)
 
     async def chat(
-        self, messages: list[dict], *, seed: int, tools: list[dict] | None = None, logprobs: bool = False
+        self,
+        messages: list[dict],
+        *,
+        seed: int,
+        tools: list[dict] | None = None,
+        logprobs: bool = False,
+        max_tokens: int | None = None,
     ) -> Reply:
         args: dict = {
             "model": self.model,
@@ -97,7 +113,7 @@ class OpenAICompatLLM:
             "temperature": self.temperature,
             "top_p": self.top_p,
             "presence_penalty": self.presence_penalty,
-            "max_tokens": self.max_tokens,
+            "max_tokens": self.max_tokens if max_tokens is None else max_tokens,
             "seed": seed,
             # Qwen3-style chat templates read this switch; other templates ignore it.
             "extra_body": {"chat_template_kwargs": {"enable_thinking": self.thinking}},
@@ -138,7 +154,8 @@ def _to_reply(response) -> Reply:
         output=usage.completion_tokens,
         thinking=getattr(completion_details, "reasoning_tokens", None) or 0,
     )
-    logprob_mean, entropy_mean = logprob_stats(getattr(choice.logprobs, "content", None))
+    generated = getattr(choice.logprobs, "content", None)
+    logprob_mean, entropy_mean = logprob_stats(generated)
     calls = [
         ToolCall(c.id, c.function.name, c.function.arguments or "") for c in choice.message.tool_calls or []
     ]
@@ -149,7 +166,18 @@ def _to_reply(response) -> Reply:
         finish_reason=choice.finish_reason or "unknown",
         logprob_mean=logprob_mean,
         entropy_mean=entropy_mean,
+        token_logprobs=token_logprob_rows(generated),
     )
+
+
+def token_logprob_rows(generated) -> list[list] | None:
+    """The server's per-token logprobs as [token, logprob, [[alternative, logprob], ...]] plain lists."""
+    if not generated:
+        return None
+    return [
+        [tok.token, tok.logprob, [[alt.token, alt.logprob] for alt in tok.top_logprobs or []]]
+        for tok in generated
+    ]
 
 
 def logprob_stats(token_logprobs) -> tuple[float | None, float | None]:
@@ -164,7 +192,8 @@ def logprob_stats(token_logprobs) -> tuple[float | None, float | None]:
             top = max(alts)
             weights = [math.exp(a - top) for a in alts]
             total = sum(weights)
-            entropies.append(-sum((w / total) * math.log(w / total) for w in weights))
+            # A server can report -9999 for "impossible"; its weight is 0 and adds nothing (and log(0) fails).
+            entropies.append(-sum((w / total) * math.log(w / total) for w in weights if w > 0))
     mean_entropy = sum(entropies) / len(entropies) if entropies else None
     return sum(logprobs) / len(logprobs), mean_entropy
 
@@ -181,6 +210,7 @@ class FakeReply:
     finish_reason: str = "stop"
     cached: int = 0
     thinking: int = 0
+    token_logprobs: list[list] | None = None  # as Reply.token_logprobs, for tests that script the logprobs
 
 
 def _fake_tokens(text: str) -> int:
@@ -198,18 +228,29 @@ class FakeLLM:
         self.script = script
         self.calls: list[tuple[list[dict], int]] = []  # (messages as sent, seed), for assertions
         self.asked_logprobs: list[bool] = []  # per call: did it ask for logprobs?
+        self.asked_max_tokens: list[int | None] = []  # per call: the limit it asked for, None = the guard
         self.usage: list[Tokens] = []  # tokens of each call, to check the ledger against
 
     async def chat(
-        self, messages: list[dict], *, seed: int, tools: list[dict] | None = None, logprobs: bool = False
+        self,
+        messages: list[dict],
+        *,
+        seed: int,
+        tools: list[dict] | None = None,
+        logprobs: bool = False,
+        max_tokens: int | None = None,
     ) -> Reply:
         self.calls.append((list(messages), seed))
         self.asked_logprobs.append(logprobs)
+        self.asked_max_tokens.append(max_tokens)
         scripted = self.script(messages, tools, seed)
         fake = FakeReply(scripted) if isinstance(scripted, str) else scripted
         calls = [ToolCall(f"call_{len(self.calls)}_{i}", n, a) for i, (n, a) in enumerate(fake.tool_calls)]
         prompt = sum(_fake_tokens(str(m)) for m in messages) + (_fake_tokens(str(tools)) if tools else 0)
         output = _fake_tokens(fake.text) + sum(_fake_tokens(n + a) for n, a in fake.tool_calls)
+        finish_reason = fake.finish_reason
+        if max_tokens is not None and output >= max_tokens:  # like a real server: cut at the limit, "length"
+            output, finish_reason = max_tokens, "length"
         tokens = Tokens(prompt, min(fake.cached, prompt), output + fake.thinking, fake.thinking)
         self.usage.append(tokens)
-        return Reply(fake.text, calls, tokens, fake.finish_reason)
+        return Reply(fake.text, calls, tokens, finish_reason, token_logprobs=fake.token_logprobs)
