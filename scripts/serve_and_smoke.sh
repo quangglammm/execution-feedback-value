@@ -89,7 +89,9 @@ case "$STAGE" in
     done ;;
   control)
     uv run python -m feedback_value.h1.run --config configs/h1_workbench_control.yaml || status=1
-    # No main H1 run exists yet, so the control files stand in for both; read the "control" section.
+    # No main H1 run exists yet, so the control files stand in for both. Read two lines of the report:
+    # "positive control" (all 100 queries) and "perfect routing" (only the 50 without an injected error).
+    # The verdict line means nothing here.
     c=results/h1/workbench_control
     uv run python -m feedback_value.h1.analyze --step1 $c.step1.jsonl --episodes $c.episodes.jsonl \
       --control-step1 $c.step1.jsonl --control-episodes $c.episodes.jsonl --out $c.json || status=1 ;;

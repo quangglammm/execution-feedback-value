@@ -31,10 +31,29 @@ def run(tmp_path, capsys, llm, cfg=CFG, n=2, benchmark=None):
 def test_a_healthy_run_passes_every_check(tmp_path, capsys):
     ok, out = run(tmp_path, capsys, fake_llm())
     assert ok, out
-    assert out.count("PASS  ") == 8 and "FAIL" not in out  # no MuSiQue cache check on this benchmark
+    assert out.count("PASS  ") == 9 and "FAIL" not in out  # no MuSiQue cache check on this benchmark
     episodes = list(records.read_episodes(tmp_path / "fake.episodes.jsonl"))
-    assert len(episodes) == 2 * len(records.CANDIDATES) and {e.arm for e in episodes} == {"branch"}
-    assert {e.seed for e in episodes} == {0}  # R = 1
+    assert {(e.arm, e.candidate, e.seed) for e in episodes} == {
+        (arm, c, 0) for arm in ("branch", "native") for c in records.CANDIDATES
+    }
+    assert len(episodes) == 2 * 2 * len(records.CANDIDATES)
+    assert {e.arm for e in episodes if e.fault_injected} == {"branch"}
+    assert "1 of 1 expected, 0 episodes mislabelled" in out  # a third of two queries, rounded
+
+
+def test_a_missing_or_mislabelled_injected_error_is_caught(tmp_path, capsys):
+    run(tmp_path, capsys, fake_llm())
+    step1s = list(records.read_step1(tmp_path / "fake.step1.jsonl"))
+    episodes = list(records.read_episodes(tmp_path / "fake.episodes.jsonl"))
+    cfg, queries = smoke.smoke_config(CFG, 2, tmp_path), fake_benchmark(2).queries
+    assert smoke.check_injected_errors(cfg, queries, step1s, episodes)
+    none_injected = [replace(s, fault_injected=False) for s in step1s]
+    assert not smoke.check_injected_errors(cfg, queries, none_injected, episodes)
+    real_result = [replace(s, observation="1") for s in step1s]
+    assert not smoke.check_injected_errors(cfg, queries, real_result, episodes)
+    native = [replace(e, fault_injected=True) if e.arm == "native" else e for e in episodes]
+    assert not smoke.check_injected_errors(cfg, queries, step1s, native)
+    capsys.readouterr()
 
 
 def llm_with_logprobs():
@@ -173,7 +192,8 @@ def test_musique_run_also_checks_the_retrieval_cache(tmp_path, capsys):
         capsys.readouterr().out,
     )
     assert ok, out
-    assert "PASS  MuSiQue retrieval cache replays identical results" in out and out.count("PASS  ") == 10
+    assert "PASS  MuSiQue retrieval cache replays identical results" in out and out.count("PASS  ") == 11
+    assert "0 of 0 expected" in out  # the control is WorkBench-only, so MuSiQue never has injected errors
 
 
 def test_an_answer_that_copies_the_prompt_fails_the_run(tmp_path, capsys):

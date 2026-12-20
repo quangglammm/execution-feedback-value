@@ -2,10 +2,11 @@
 
     uv run python scripts/smoke.py --config configs/smoke_workbench.yaml -n 10
 
-Runs the first N queries of the config on the branch arm with all eight candidates and R = 1 seed,
-into a fresh folder (default results/smoke/<benchmark>-<time>), then prints PASS/FAIL lines. Everything
-printed is also saved as smoke.log in that folder. Exit code is 1 if any check fails. Use it before the
-pilot: the pilot is only worth starting if this is clean.
+Runs the first N queries of the config with all eight candidates, R = 1 seed, on both arms: branched from
+the shared step 1, and native (from scratch). Except on MuSiQue, a third of the queries get the positive
+control's injected error in step 1. Everything goes into a fresh folder (default
+results/smoke/<benchmark>-<time>), then PASS/FAIL lines are printed and also saved there as smoke.log. Exit
+code is 1 if any check fails. Use it before a long run: that run is only worth starting if this is clean.
 
 All model calls go through a thin `UsageTap` that remembers every reply as the server reported it, so
 the ledger in the records can be compared with an independent count. `run_smoke` takes the model as an
@@ -28,10 +29,11 @@ import yaml
 
 from feedback_value import records
 from feedback_value.h1 import run as h1
-from feedback_value.records import CANDIDATES, Tokens
+from feedback_value.records import ARMS, CANDIDATES, Tokens
 from feedback_value.runtime.agent import rebuild_state
 from feedback_value.runtime.envs import musique
 from feedback_value.runtime.envs.base import Benchmark
+from feedback_value.runtime.faults import FAULT_MESSAGE, pick_fault_queries
 from feedback_value.runtime.llm import LLM, Reply
 from feedback_value.runtime.prompts import QA_ANSWER_FORMAT
 
@@ -81,7 +83,7 @@ class UsageTap:
 
 
 def smoke_config(cfg: dict, n: int, outdir: Path) -> dict:
-    """The config as the smoke test runs it: N queries, branch arm, all candidates, R = 1, own folder."""
+    """The config as the smoke test runs it: N queries, both arms, all candidates, R = 1, own folder."""
     stem = cfg["benchmark"]
     output = {
         "step1": str(outdir / f"{stem}.step1.jsonl"),
@@ -94,12 +96,13 @@ def smoke_config(cfg: dict, n: int, outdir: Path) -> dict:
     return cfg | {
         "limit": n,
         "query_ids_file": None,
-        "arms": ["branch"],
+        "arms": list(ARMS),
         "candidates": list(CANDIDATES),
         "seeds": 1,
         "step1_seeds": 1,
-        "native_seeds": 0,
-        "fault_injection": {"n_queries": 0},
+        "native_seeds": 1,
+        # the positive control runs on WorkBench only, so MuSiQue never has injected errors
+        "fault_injection": {"n_queries": 0 if cfg["benchmark"] == "musique" else n, "fraction": 1 / 3},
         "output": output,
     }
 
@@ -134,6 +137,7 @@ def run_smoke(cfg: dict, n: int, llm: LLM, outdir: Path, benchmark: Benchmark | 
         check_records_parse(cfg, queries, step1s, episodes),
         check_token_arithmetic(cfg, step1s, episodes),
         check_branched_include_step1(step1s, episodes),
+        check_injected_errors(cfg, queries, step1s, episodes),
         check_ledger_matches_server(step1s, episodes, tap),
         check_usage_is_plausible(tap),
         check_truncation(episodes, tap),
@@ -160,13 +164,13 @@ def report(ok: bool, what: str, detail: str = "") -> bool:
 
 
 def check_records_parse(cfg: dict, queries, step1s, episodes) -> bool:
-    """Both files read back, one step-1 record per query, one episode per (query, candidate)."""
-    cells = {(e.query_id, e.candidate) for e in episodes}
-    want = {(q.id, c) for q in queries for c in cfg["candidates"]}
+    """Both files read back, one step-1 record per query, one episode per (query, arm, candidate)."""
+    cells = {(e.query_id, e.arm, e.candidate) for e in episodes}
+    want = {(q.id, arm, c) for q in queries for arm in cfg["arms"] for c in cfg["candidates"]}
     ok = len(step1s) == len(queries) and cells == want and len(episodes) == len(want)
     return report(
         ok,
-        "every record parses and every (query, candidate) cell is present",
+        "every record parses and every (query, arm, candidate) cell is present",
         f"{len(step1s)} step-1 records, {len(episodes)} episodes, missing {len(want - cells)}",
     )
 
@@ -203,6 +207,23 @@ def check_branched_include_step1(step1s, episodes) -> bool:
     ]
     return report(
         not bad, "branched episodes include the step-1 tokens", f"{len(bad)} episodes below their step 1"
+    )
+
+
+def check_injected_errors(cfg: dict, queries, step1s, episodes) -> bool:
+    """The chosen queries, and no others, saw the injected error in step 1; their branched episodes say so,
+    and native episodes, which have no shared step 1, never do."""
+    fault = cfg["fault_injection"]
+    chosen = pick_fault_queries([q.id for q in queries], fault["n_queries"], fault.get("fraction", 0.5))
+    saw_error = {s.query_id for s in step1s if s.fault_injected and s.observation == FAULT_MESSAGE}
+    marked = {s.query_id for s in step1s if s.fault_injected}
+    # a step 1 that called no tool has nothing to replace
+    expected = chosen - {s.query_id for s in step1s if s.tool_name is None}
+    bad = [e for e in episodes if e.fault_injected != (e.arm == "branch" and e.query_id in marked)]
+    return report(
+        saw_error == marked == expected and not bad,
+        "injected errors reached exactly the chosen step 1s",
+        f"{len(marked)} of {len(expected)} expected, {len(bad)} episodes mislabelled",
     )
 
 
@@ -344,15 +365,23 @@ def note_retries(llm: LLM) -> None:
 
 
 def summarize(episodes) -> None:
-    """Not a check: a first look at accuracy and cost per candidate."""
-    print("\ncandidate           episodes  correct  mean tokens")
-    for c in CANDIDATES:
-        eps = [e for e in episodes if e.candidate == c]
-        if eps:
-            print(
-                f"{c:18} {len(eps):9} {sum(e.correct for e in eps):8}"
-                f" {sum(e.tokens.total for e in eps) / len(eps):12.0f}"
-            )
+    """Not a check: a first look at accuracy and cost per candidate, separately for each kind of run."""
+    kinds = {
+        "branch": [e for e in episodes if e.arm == "branch" and not e.fault_injected],
+        "branch, injected error": [e for e in episodes if e.arm == "branch" and e.fault_injected],
+        "native": [e for e in episodes if e.arm == "native"],
+    }
+    for kind, runs in kinds.items():
+        if not runs:
+            continue
+        print(f"\n{kind:22} episodes  correct  mean tokens")
+        for c in CANDIDATES:
+            eps = [e for e in runs if e.candidate == c]
+            if eps:
+                print(
+                    f"  {c:20} {len(eps):8} {sum(e.correct for e in eps):8}"
+                    f" {sum(e.tokens.total for e in eps) / len(eps):12.0f}"
+                )
     print()
 
 

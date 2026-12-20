@@ -44,4 +44,5 @@ fault_injection:
 output:
   step1: results/h1/workbench_control.step1.jsonl
   episodes: results/h1/workbench_control.episodes.jsonl
+  transcripts: results/h1/workbench_control.transcripts.jsonl   # every agent's chat
   retrieval_cache: null   # MuSiQue only
