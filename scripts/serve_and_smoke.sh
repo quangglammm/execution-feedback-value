@@ -27,7 +27,8 @@ if curl -sf "http://localhost:$PORT/health" >/dev/null; then
 else
   # --quantization fp8     FP8 weights, as in the paper's setup (needs an H100/L40S/4090-class GPU).
   # --max-model-len 32768  prompt + max_tokens must fit. WorkBench's tool specs alone are ~7.4k tokens and
-  #                        max_tokens reserves 4096, so 16384 would leave under 5k for 12 tool turns.
+  #                        max_tokens reserves 4096 (8192 in the MuSiQue pilot), so 16384 would leave
+  #                        under 5k for 12 tool turns.
   # --enable-prefix-caching  the branches share step 1 and the prompt (on by default in vLLM V1; kept explicit).
   # --enable-prompt-tokens-details  report cache hits as usage.prompt_tokens_details.cached_tokens; without
   #                        it `cached` is always 0. Cost counts cached tokens as input either way.
@@ -65,7 +66,8 @@ case "$STAGE" in
   pilot)
     for bench in workbench musique; do
       uv run python -m feedback_value.h1.run --config "configs/pilot_$bench.yaml" || status=1
-      uv run python scripts/pilot_report.py --max-tokens 4096 \
+      guard="$(sed -n 's/^ *max_tokens: *\([0-9]*\).*/\1/p' "configs/pilot_$bench.yaml")"
+      uv run python scripts/pilot_report.py --max-tokens "$guard" \
         --step1 "results/pilot/$bench.step1.jsonl" --episodes "results/pilot/$bench.episodes.jsonl" \
         --out "results/pilot/$bench.report.json" || status=1
     done ;;

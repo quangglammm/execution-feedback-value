@@ -17,7 +17,8 @@ model:
   thinking: false
   # Pilot guard: deliberately generous, so truncation does not censor the call lengths that
   # scripts/pilot_report.py uses to suggest the real guard.
-  max_tokens: 4096
+  # 8192, not WorkBench's 4096: at 4096 the last MuSiQue smoke test cut off 0.62% of its calls (limit 0.5%).
+  max_tokens: 8192
   logprobs: 5
   concurrency: 64
 
