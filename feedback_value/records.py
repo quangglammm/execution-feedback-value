@@ -23,8 +23,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 # 2: soft step-1 telemetry on Step1Record. 3: `group` on Step1Record.
+# 4: the step-1 call's token logprobs and the P(True) call on Step1Record.
 # Older lines still read; the fields they lack default to None.
-SCHEMA = 3
+SCHEMA = 4
 
 CANDIDATES = (
     "alone",
@@ -37,6 +38,8 @@ CANDIDATES = (
     "random_dag",
 )
 ARMS = ("branch", "native")
+# Step1Record fields holding the cost of calls made beside step 1; they are in no episode's tokens.
+SIDE_CALL_TOKENS = ("probe_tokens", "p_true_tokens")
 
 
 @dataclass
@@ -89,6 +92,14 @@ class Step1Record:
     # Single-pass uncertainty over the generated tokens of the step-1 call (used by H3).
     logprob_mean: float | None = None
     entropy_mean: float | None = None
+    # The same call token by token (schema 4), so that other uncertainty estimators can be computed after the
+    # runs: [token, logprob, [[alternative, logprob], ...]] per generated token. None = no logprobs served.
+    token_logprobs: list[list] | None = None
+    # P(True) (schema 4): probability the model gives to its own step-1 action being right, judged BEFORE it
+    # sees the observation, so nothing from the environment leaks in. p("True") / (p("True") + p("False")).
+    p_true: float | None = None
+    # Cost of the P(True) call, kept apart like `probe_tokens` below: a policy that uses p_true is charged it.
+    p_true_tokens: Tokens | None = None
     # Soft telemetry (H3), schema 2; all causal (step 1 only). See runtime/telemetry.py.
     verbalized_confidence: float | None = None  # 0-1, from the probe
     hedge_count: int | None = None  # hedge expressions in `thought`
@@ -132,8 +143,9 @@ class EpisodeRecord:
 def _to_json(record: Step1Record | EpisodeRecord) -> str:
     d = asdict(record)
     d["tokens"] = record.tokens.to_dict()
-    if d.get("probe_tokens") is not None:
-        d["probe_tokens"] = record.probe_tokens.to_dict()
+    for side_call in SIDE_CALL_TOKENS:
+        if d.get(side_call) is not None:
+            d[side_call] = getattr(record, side_call).to_dict()
     return json.dumps(d, sort_keys=True)
 
 
@@ -153,8 +165,9 @@ def _read(path: str | Path, cls):
             if line.strip():
                 d = json.loads(line)
                 d["tokens"] = Tokens.from_dict(d["tokens"])
-                if d.get("probe_tokens") is not None:
-                    d["probe_tokens"] = Tokens.from_dict(d["probe_tokens"])
+                for side_call in SIDE_CALL_TOKENS:
+                    if d.get(side_call) is not None:
+                        d[side_call] = Tokens.from_dict(d[side_call])
                 yield cls(**d)
 
 

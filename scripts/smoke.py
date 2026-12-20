@@ -48,17 +48,27 @@ class UsageTap:
     inner: LLM
     replies: list[Reply] = field(default_factory=list)
     prompt_chars: list[int] = field(default_factory=list)  # size of each prompt, for a plausibility check
+    own_limit: list[bool] = field(default_factory=list)  # did the call ask for its own max_tokens?
     errors: list[str] = field(default_factory=list)
 
     async def chat(
-        self, messages: list[dict], *, seed: int, tools: list[dict] | None = None, logprobs: bool = False
+        self,
+        messages: list[dict],
+        *,
+        seed: int,
+        tools: list[dict] | None = None,
+        logprobs: bool = False,
+        max_tokens: int | None = None,
     ) -> Reply:
         try:
-            reply = await self.inner.chat(messages, seed=seed, tools=tools, logprobs=logprobs)
+            reply = await self.inner.chat(
+                messages, seed=seed, tools=tools, logprobs=logprobs, max_tokens=max_tokens
+            )
         except Exception as e:
             self.errors.append(f"{type(e).__name__}: {e}")
             raise
         self.replies.append(reply)
+        self.own_limit.append(max_tokens is not None)
         self.prompt_chars.append(len(json.dumps(messages)) + len(json.dumps(tools or [])))
         return reply
 
@@ -127,6 +137,7 @@ def run_smoke(cfg: dict, n: int, llm: LLM, outdir: Path, benchmark: Benchmark | 
         check_ledger_matches_server(step1s, episodes, tap),
         check_usage_is_plausible(tap),
         check_truncation(episodes, tap),
+        check_uncertainty_signals(cfg, step1s),
         check_step1_replays(benchmark, cfg, step1s),
         *(
             [check_cache_replay(cache, benchmark), check_answers_do_not_copy_the_prompt(episodes)]
@@ -195,16 +206,17 @@ def check_branched_include_step1(step1s, episodes) -> bool:
     )
 
 
-def probe_tokens(step1s) -> Tokens:
-    """The telemetry probe is paid by the run but belongs to no episode (see runtime/telemetry.py)."""
-    return sum((getattr(s, "probe_tokens", None) or Tokens() for s in step1s), Tokens())
+def side_call_tokens(step1s) -> Tokens:
+    """The probe and the P(True) call are paid by the run but are in no episode (see runtime/telemetry.py)."""
+    paid = (getattr(s, name, None) or Tokens() for s in step1s for name in records.SIDE_CALL_TOKENS)
+    return sum(paid, Tokens())
 
 
 def check_ledger_matches_server(step1s, episodes, tap: UsageTap) -> bool:
     """Everything the records charged (each step 1 once, each continuation, the probes) equals what the
     server reported call by call. A difference means double counting or a call outside the ledger."""
     first = {(s.query_id, s.step1_seed): s.tokens for s in step1s}
-    charged = sum((s.tokens for s in step1s), Tokens()) + probe_tokens(step1s)
+    charged = sum((s.tokens for s in step1s), Tokens()) + side_call_tokens(step1s)
     for e in episodes:
         own = e.tokens
         s1 = first[(e.query_id, e.step1_seed)] if e.arm == "branch" else Tokens()
@@ -240,14 +252,31 @@ def check_usage_is_plausible(tap: UsageTap) -> bool:
 
 
 def check_truncation(episodes, tap: UsageTap) -> bool:
-    """Fewer than 0.5% of calls may hit the max_tokens guard (counting the probe calls too)."""
-    cut = sum(r.finish_reason == "length" for r in tap.replies)
-    rate = cut / max(1, len(tap.replies))
+    """Fewer than 0.5% of calls may hit the max_tokens guard (counting the probe too). A call that asked for
+    its own max_tokens (P(True) asks for one token) always ends "length" and is not a runaway: left out."""
+    guarded = [r for r, own in zip(tap.replies, tap.own_limit, strict=True) if not own]
+    cut = sum(r.finish_reason == "length" for r in guarded)
+    rate = cut / max(1, len(guarded))
     recorded = sum(e.truncated_calls for e in episodes)
     return report(
         rate < TRUNCATION_TARGET,
         "truncated-call rate under 0.5%",
-        f"{cut}/{len(tap.replies)} = {rate:.4f}; {recorded} in episode records",
+        f"{cut}/{len(guarded)} = {rate:.4f}; {recorded} in episode records",
+    )
+
+
+def check_uncertainty_signals(cfg: dict, step1s) -> bool:
+    """When the run asked for logprobs and ran the probe: every step 1 saved its token logprobs, and the
+    P(True) call gave a number for at least half of them. Otherwise there is nothing to check."""
+    if not (cfg["model"].get("logprobs", 0) > 0 and cfg.get("telemetry", {}).get("probe", True)):
+        print("NOTE  logprobs not requested or probe off, so token logprobs and P(True) are not checked")
+        return True
+    with_logprobs = sum(s.token_logprobs is not None for s in step1s)
+    with_p_true = sum(s.p_true is not None for s in step1s)
+    return report(
+        with_logprobs == len(step1s) and 2 * with_p_true >= len(step1s),
+        "step 1 saved token logprobs, and P(True) is present on at least half",
+        f"token_logprobs {with_logprobs}/{len(step1s)}, p_true {with_p_true}/{len(step1s)}",
     )
 
 

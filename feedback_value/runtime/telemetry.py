@@ -19,26 +19,42 @@ Probe cost rule: the probe's tokens are stored on the Step1Record as `probe_toke
 of any episode's tokens. Any policy that uses probe-derived features (verbalized_confidence,
 hop1_entity, entity_in_context) must be charged `probe_tokens` when budgets are matched.
 
+The probe is asked after the tool has answered, so those features also carry information from the
+environment. H3's uncertainty-only selector therefore leaves them out; they serve a side analysis only.
+
 The token logprob mean and entropy (`Reply.logprob_mean`, `Reply.entropy_mean`, see
 runtime/llm.py) are computed over the generated tokens of the single step-1 call only, not the probe.
+The same call's logprobs are also saved token by token (`Reply.token_logprobs`), so that other
+estimators can be computed after the runs.
+
+P(True) is a second side call, made after the probe. It shows the model its own step 1 as plain text
+(the thought and the tool call, NOT the observation), asks whether that step is correct, and reads
+how likely the first generated token is "True" rather than "False". Because it never sees what the
+environment returned, it measures the model's own doubt about its action, which is what H3's
+uncertainty-only selector needs. Its cost is stored as `p_true_tokens`, apart from the probe's, and
+is likewise in no episode's tokens: a policy that uses `p_true` must be charged it.
 """
 
 from __future__ import annotations
 
 import copy
+import math
 import re
 from dataclasses import dataclass
 
 from feedback_value.records import Tokens
-from feedback_value.runtime.llm import LLM, Reply
+from feedback_value.runtime.llm import LLM, Reply, ToolCall
 
 PROBE_SEED_OFFSET = 1_000_000  # probe seed = step-1 seed + this, so it never collides with a run seed
+P_TRUE_SEED_OFFSET = 2_000_000  # the same for the P(True) call, and apart from the probe's seeds
 
 PROBE_PROMPT = (
     "Pause the task for a moment. Do not call any tool. Answer in exactly two lines:\n"
     "ENTITY: <the key entity or value your first step found, or NONE>\n"
     "CONFIDENCE: <0-100, how likely you are to solve the task>"
 )
+
+P_TRUE_PROMPT = "Is the step you just took correct? Answer with one word: True or False."
 
 # Short on purpose. Matched as whole words, case-insensitively, so "unlikely" does not count as "likely".
 HEDGES = (
@@ -130,3 +146,64 @@ async def run_probe(llm: LLM, ledger, messages: list[dict], step1_seed: int) -> 
     reply: Reply = await ledger.chat(llm, asked, step1_seed + PROBE_SEED_OFFSET, None)
     entity, confidence = parse_probe(reply.text)
     return ProbeResult(entity, confidence, ledger.tokens)
+
+
+# ------------------------------------------------------------------ P(True)
+
+
+@dataclass
+class PTrueResult:
+    p_true: float | None  # None when the first token gave no True/False to compare
+    tokens: Tokens
+
+
+def p_true_from(token_logprobs: list[list] | None) -> float | None:
+    """P(True) / (P(True) + P(False)) from the first generated token's logprobs.
+
+    The mass of each word is summed over every variant of it among the token's alternatives plus the
+    token actually sampled (" True", "true", ...), compared without whitespace and case. The sampled token
+    is one of the alternatives when it is in the top k, and then it is not counted again. None when
+    there are no logprobs or neither word appears.
+    """
+    if not token_logprobs:
+        return None
+    sampled, sampled_logprob, alternatives = token_logprobs[0]
+    candidates = [(token, logprob) for token, logprob in alternatives]
+    if sampled not in [token for token, _ in candidates]:
+        candidates.append((sampled, sampled_logprob))
+    mass = {"true": 0.0, "false": 0.0}
+    for token, logprob in candidates:
+        word = token.strip().casefold()
+        if word in mass:
+            mass[word] += math.exp(logprob)
+    total = mass["true"] + mass["false"]
+    return mass["true"] / total if total else None
+
+
+def action_text(thought: str, call: ToolCall | None) -> str:
+    """Step 1's action written out as plain text: the thought, then the tool call as name and raw arguments.
+
+    Text, not a real tool_call message: some chat templates reject a tool call with no tool result after it.
+    """
+    parts = [thought.strip()] if thought.strip() else []
+    if call is not None:
+        parts.append(f"Tool call: {call.name}({call.arguments})")
+    return "\n\n".join(parts) or "(no thought and no tool call)"
+
+
+async def run_p_true(
+    llm: LLM, ledger, messages: list[dict], step1_seed: int, thought: str, call: ToolCall | None
+) -> PTrueResult:
+    """Ask whether step 1 was correct, one token, without showing what it returned.
+
+    `messages` is the chat as it was BEFORE step 1 (system prompt and question); there is no way to pass
+    the observation. `ledger` is this call's own, so its tokens stay apart from step 1's and the probe's.
+    """
+    asked = copy.deepcopy(messages) + [
+        {"role": "assistant", "content": action_text(thought, call)},
+        {"role": "user", "content": P_TRUE_PROMPT},
+    ]
+    reply: Reply = await ledger.chat(
+        llm, asked, step1_seed + P_TRUE_SEED_OFFSET, None, logprobs=True, max_tokens=1
+    )
+    return PTrueResult(p_true_from(reply.token_logprobs), ledger.tokens)

@@ -49,18 +49,19 @@ def test_truncated_calls_are_counted():
 def test_branched_episode_includes_step1_tokens():
     llm = fake_llm()
     record, s1 = step1(llm)
-    n_step1_calls = len(llm.usage)  # step 1 plus its probe call
+    n_step1_calls = len(llm.usage)  # step 1 plus its two side calls, the probe and P(True)
     episode = asyncio.run(
         run_episode("alone", s1, llm, 0, PARAMS, query=QUERY, benchmark="fake", step1=record)
     )
     continuation = sum(llm.usage[n_step1_calls:], Tokens())
     assert record.tokens == llm.usage[0]
-    assert record.probe_tokens == llm.usage[1]  # the probe is charged on the record, not the episode
+    assert record.probe_tokens == llm.usage[1]  # the side calls are charged on the record, not the episode
+    assert record.p_true_tokens == llm.usage[2]
     assert episode.tokens == record.tokens + continuation
     assert episode.tokens.total == episode.tokens.input + episode.tokens.output
-    assert episode.n_calls == len(llm.usage) - 1  # all but the probe
+    assert episode.n_calls == len(llm.usage) - 2  # all but the probe and P(True)
     # one output length per call, step 1 first, for setting the max_tokens guard
-    assert episode.call_output_tokens == [llm.usage[0].output] + [u.output for u in llm.usage[2:]]
+    assert episode.call_output_tokens == [llm.usage[0].output] + [u.output for u in llm.usage[3:]]
     assert episode.arm == "branch" and episode.step1_seed == 0
 
 

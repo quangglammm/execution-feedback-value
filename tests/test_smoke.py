@@ -8,7 +8,8 @@ import sys
 from dataclasses import replace
 
 from feedback_value import records
-from feedback_value.runtime.llm import FakeLLM, FakeReply
+from feedback_value.records import Tokens
+from feedback_value.runtime.llm import FakeLLM, FakeReply, Reply
 from scripts import smoke
 from tests.fakes import fake_benchmark, fake_llm
 from tests.test_musique_check import ROW_A, ROW_B
@@ -36,12 +37,83 @@ def test_a_healthy_run_passes_every_check(tmp_path, capsys):
     assert {e.seed for e in episodes} == {0}  # R = 1
 
 
+def llm_with_logprobs():
+    """The fake model, but every reply carries token logprobs, as a server asked for them would give."""
+    base = fake_llm()
+
+    def script(messages, tools, seed):
+        reply = base.script(messages, tools, seed)
+        reply = FakeReply(reply) if isinstance(reply, str) else reply
+        return replace(reply, token_logprobs=reply.token_logprobs or [["x", -0.5, [["x", -0.5]]]])
+
+    return FakeLLM(script)
+
+
+def test_one_token_calls_end_in_length_but_are_not_runaways(tmp_path, capsys):
+    tap = smoke.UsageTap(fake_llm())
+    ok = smoke.run_smoke(CFG, 2, tap, tmp_path, fake_benchmark(2))
+    out = capsys.readouterr().out
+    one_token = [r for r, own in zip(tap.replies, tap.own_limit, strict=True) if own]
+    assert len(one_token) == 2 and {r.finish_reason for r in one_token} == {"length"}  # one P(True) per query
+    assert ok, out
+    assert "PASS  truncated-call rate under 0.5%   [0/" in out and "PASS  ledger totals agree" in out
+
+
+def test_the_truncation_check_ignores_only_calls_with_their_own_limit(capsys):
+    def tap_of(*calls: tuple[str, bool]) -> smoke.UsageTap:  # (finish_reason, asked for its own max_tokens)
+        tap = smoke.UsageTap(fake_llm())
+        tap.replies = [Reply("", [], Tokens(5, 0, 1), finish) for finish, _ in calls]
+        tap.own_limit = [own for _, own in calls]
+        return tap
+
+    healthy = [("stop", False)] * 100
+    assert smoke.check_truncation([], tap_of(*healthy, ("length", True), ("length", True)))
+    assert not smoke.check_truncation([], tap_of(*healthy, ("length", False)))  # 1 in 101 is over 0.5%
+    assert not smoke.check_truncation([], tap_of(("length", False), ("length", True)))
+    capsys.readouterr()
+
+
 def test_truncated_calls_fail_the_run(tmp_path, capsys):
     def script(messages, tools, seed):
         return FakeReply("cut", finish_reason="length")
 
     ok, out = run(tmp_path, capsys, FakeLLM(script))
     assert not ok and "FAIL  truncated-call rate" in out
+
+
+def test_without_requested_logprobs_the_signals_are_noted_not_checked(tmp_path, capsys):
+    ok, out = run(tmp_path, capsys, fake_llm())  # CFG asks for no logprobs, and the fake gives none
+    assert ok and "NOTE  logprobs not requested or probe off" in out
+    step1s = list(records.read_step1(tmp_path / "fake.step1.jsonl"))
+    assert all(s.token_logprobs is None for s in step1s)
+    assert all(s.p_true_tokens is not None for s in step1s)  # P(True) is still asked, and still paid for
+
+
+def test_requested_logprobs_must_reach_every_step1_record(tmp_path, capsys):
+    cfg = {**CFG, "model": {**CFG["model"], "logprobs": 5}}
+    ok, out = run(tmp_path / "served", capsys, llm_with_logprobs(), cfg)
+    assert ok, out
+    assert "PASS  step 1 saved token logprobs, and P(True) is present on at least half" in out
+    assert "token_logprobs 2/2, p_true 2/2" in out
+
+    ok, out = run(
+        tmp_path / "none", capsys, fake_llm(), cfg
+    )  # no logprobs on step 1, though they were asked for
+    assert not ok and "FAIL  step 1 saved token logprobs" in out and "token_logprobs 0/2, p_true 2/2" in out
+
+
+def test_p_true_must_be_present_on_at_least_half_of_step1(tmp_path, capsys):
+    cfg = {**CFG, "model": {**CFG["model"], "logprobs": 5}}
+    run(tmp_path, capsys, llm_with_logprobs(), cfg)
+    first, second = records.read_step1(tmp_path / "fake.step1.jsonl")
+    assert smoke.check_uncertainty_signals(cfg, [first, replace(second, p_true=None)])  # 1 of 2
+    assert not smoke.check_uncertainty_signals(
+        cfg, [replace(first, p_true=None), replace(second, p_true=None)]
+    )
+    assert not smoke.check_uncertainty_signals(cfg, [first, replace(second, token_logprobs=None)])
+    off = {**cfg, "telemetry": {"probe": False}}
+    assert smoke.check_uncertainty_signals(off, [replace(first, token_logprobs=None, p_true=None)])
+    capsys.readouterr()
 
 
 def test_a_model_error_is_reported(tmp_path, capsys):
