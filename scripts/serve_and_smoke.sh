@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # On the rented GPU box: serve Qwen3.5 with vLLM, run one stage of M0, tar results/.
 #
-#   bash scripts/serve_and_smoke.sh smoke [N]   # smoke test, N queries per benchmark (default 10)
-#   bash scripts/serve_and_smoke.sh pilot [4b]  # M0 pilot on both benchmarks + pilot report (default: the 9B)
-#   bash scripts/serve_and_smoke.sh control     # fault-injection run + the positive control built on it
-#   bash scripts/serve_and_smoke.sh h1 [musique] # the full H1 run (default: workbench), checked but NOT analysed
+#   bash scripts/serve_and_smoke.sh smoke [N]          # smoke test, N queries per benchmark (default 10)
+#   bash scripts/serve_and_smoke.sh pilot [4b]         # M0 pilot on both benchmarks + pilot report (default: the 9B)
+#   bash scripts/serve_and_smoke.sh control            # fault-injection run + the positive control built on it
+#   bash scripts/serve_and_smoke.sh h1 [musique]       # the full H1 run (default: workbench), checked but NOT analysed
+#   bash scripts/serve_and_smoke.sh commit_check [4b|9b] # dev-split commit-check run + summary (default: 4b)
 #
 # Run the stages in this order and send back each tarball.
 #
@@ -34,7 +35,11 @@ case "$STAGE" in
     CONFIG="configs/h1_$BENCH.yaml"
     # The evaluation queries are run once, so refuse if anything differs from the pre-registration.
     uv run python scripts/frozen_items.py --check docs/preregistration.md || exit 1 ;;
-  *) echo "unknown stage $STAGE (smoke | pilot | control | h1)"; exit 2 ;;
+  commit_check)
+    CC_MODEL="${2:-4b}"
+    case "$CC_MODEL" in 4b | 9b) ;; *) echo "unknown commit_check model $CC_MODEL (4b | 9b)"; exit 2 ;; esac
+    CONFIG="configs/commit_check_dev_${CC_MODEL}.yaml" ;;
+  *) echo "unknown stage $STAGE (smoke | pilot | control | h1 | commit_check)"; exit 2 ;;
 esac
 # Serve the model the stage's config asks for (a stage's two benchmarks use the same one).
 MODEL="$(sed -n 's/^  name: *\([^ ]*\).*/\1/p' "$CONFIG")"
@@ -67,7 +72,7 @@ else
     --default-chat-template-kwargs '{"enable_thinking": false}' --max-num-seqs 128 --seed 0 \
     >"$LOG" 2>&1 &
   started_server=$!
-  trap '[ -n "$started_server" ] && kill "$started_server" 2>/dev/null || true' EXIT
+  trap '[ -n "$started_server" ] && { kill "$started_server" 2>/dev/null || true; wait "$started_server" 2>/dev/null || true; }' EXIT
 fi
 
 echo "waiting for the server (up to 20 min: first start downloads and compiles)..."
@@ -107,6 +112,18 @@ case "$STAGE" in
       uv run python -m feedback_value.h1.run --config "$CONFIG" || status=1
       uv run python scripts/check_run.py --config "$CONFIG" && break || status=1
     done ;;
+  commit_check)
+    # Run twice so any single transient failed episode is retried cleanly on resume, then summarize.
+    for _ in 1 2; do
+      status=0
+      uv run python -m feedback_value.commit_check.run --config "$CONFIG" || status=1
+      [ $status -eq 0 ] && break
+    done
+    cc_dir="results/commit_check_${CC_MODEL}"
+    uv run python -m feedback_value.commit_check.analyze \
+      --pauses "$cc_dir/workbench.pauses.jsonl" \
+      --episodes "$cc_dir/workbench.episodes.jsonl" \
+      --out "$cc_dir/summary.json" || status=1 ;;
 esac
 
 tar czf "results-$(date +%Y%m%d-%H%M%S).tar.gz" results/

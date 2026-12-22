@@ -1,0 +1,34 @@
+# Commit-check dev-split test on WorkBench with Qwen3.5-9B (docs/commit-check-spec.md).
+# 60 dev queries (disjoint from eval), 2 pauses x 2 continuation seeds x 7 cells (<= 1,680 episodes).
+# Run:     uv run --group workbench python -m feedback_value.commit_check.run --config configs/commit_check_dev_9b.yaml
+# Analyze: uv run python -m feedback_value.commit_check.analyze \
+#              --pauses results/commit_check_9b/workbench.pauses.jsonl \
+#              --episodes results/commit_check_9b/workbench.episodes.jsonl \
+#              --out results/commit_check_9b.json
+benchmark: workbench
+data_path: data/workbench/data/processed/tasks_and_outcomes
+query_ids_file: configs/splits/workbench_dev.json   # frozen, 60 dev queries only (zero eval contamination)
+
+model:
+  name: Qwen/Qwen3.5-9B          # FP8 weights, served by vLLM (OpenAI-compatible endpoint)
+  base_url: http://localhost:8000/v1
+  temperature: 0.7
+  top_p: 0.8
+  top_k: 20
+  presence_penalty: 1.5
+  thinking: false
+  max_tokens: 4096
+  logprobs: 0
+  concurrency: 64
+
+pause_seeds: 2
+cont_seeds: 2
+candidate_params:
+  sc_m: 3
+max_turns: 12
+max_tool_chars: 2000
+
+output:
+  pauses: results/commit_check_9b/workbench.pauses.jsonl
+  episodes: results/commit_check_9b/workbench.episodes.jsonl
+  transcripts: results/commit_check_9b/workbench.transcripts.jsonl
