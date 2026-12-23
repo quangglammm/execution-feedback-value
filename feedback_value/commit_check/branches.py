@@ -260,12 +260,45 @@ def rebuild_pause(query: Query, env: Env, record: PauseRecord, *, max_tool_chars
 # ------------------------------------------------------------------ the four branches
 
 
+def format_write_tool_docs(env: Env, held_reply: Reply) -> str:
+    """Format parameter docs for the hidden write tool(s) called in `held_reply`.
+
+    Read-only verifiers do not receive write tools in their callable `tools` list, so without these
+    reference docs they hallucinate that valid write tools or enum parameters do not exist.
+    """
+    ro_names = {s["function"]["name"] for s in env.tool_specs(read_only=True)}
+    all_specs = {s["function"]["name"]: s["function"] for s in env.tool_specs(read_only=False)}
+    seen: list[str] = []
+    for call in held_reply.tool_calls:
+        if call.name not in ro_names and call.name in all_specs and call.name not in seen:
+            seen.append(call.name)
+    if not seen:
+        return ""
+
+    blocks: list[str] = []
+    for name in seen:
+        fn = all_specs[name]
+        props = (fn.get("parameters") or {}).get("properties") or {}
+        sig = f"{name}({', '.join(props)})"
+        desc = (fn.get("description") or "").strip()
+        blocks.append(f"Tool: {sig}\n{desc}" if desc else f"Tool: {sig}")
+    header = (
+        "Reference documentation for the write tool(s) called below "
+        "(the acting agent has all write tools listed in your system instructions; "
+        "they are omitted from your callable tool list only because you are read-only):"
+    )
+    return header + "\n\n" + "\n\n".join(blocks)
+
+
 def _review_prompt(pre_pause_state: State, held_reply: Reply, tool_results: list[str] | None) -> str:
     """Identical wording for B (before) and C (after) except for the one required sentence."""
     prior = render_trajectory(pre_pause_state.messages)
     sections = []
     if prior:
         sections.append("Progress so far:\n" + prior)
+    docs = format_write_tool_docs(pre_pause_state.env, held_reply)
+    if docs:
+        sections.append(docs)
     if tool_results is None:
         header = "Action to review (this change has not been made yet):"
     else:
@@ -388,6 +421,13 @@ async def run_branch_b_after_fail(
         f"A verifier checked your planned change and found problems:\n{review.text.strip()}\n\n"
         "The change was not made. Fix the problems and finish."
     )
+    if undo:
+        extra += (
+            "\n\nNote: if you later make a write that you need to take back or redo, you have the "
+            "`undo_last_change` tool available, which completely reverses your most recent write "
+            "(including sent emails, deleted items, edits, and plots; call it more than once to undo "
+            "multiple writes)."
+        )
     final_text = await team.solve(state, extra=extra)
     ep = CommitEpisodeRecord(
         benchmark=bundle.record.benchmark,
@@ -433,6 +473,13 @@ async def run_branch_c_after_fail(
     state.env.undo_enabled = undo
     team = Team(llm, cont_seed + SEED_STRIDE, params)
     extra = f"A verifier found problems:\n{review.text.strip()}\nFix them and finish."
+    if undo:
+        extra += (
+            "\n\nNote: your change above has already been executed. If you need to take it back or redo "
+            "it, you have the `undo_last_change` tool available, which completely reverses your most "
+            "recent write (including sent emails, deleted items, edits, and plots; call it more than "
+            "once to undo multiple writes)."
+        )
     final_text = await team.solve(state, extra=extra)
     ep = CommitEpisodeRecord(
         benchmark=bundle.record.benchmark,

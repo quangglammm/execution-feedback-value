@@ -9,7 +9,7 @@ from pathlib import Path
 
 from feedback_value.records import Tokens
 
-SCHEMA = 1
+SCHEMA = 2
 BRANCHES = ("A", "B", "C", "D")
 
 
