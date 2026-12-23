@@ -17,7 +17,7 @@ BRANCH="${FV_BRANCH:-main}"
 POD_NAME="${FV_POD_NAME:-efv-commit-check}"
 GPU_ID="${FV_GPU_ID:-NVIDIA L40S}"
 IMAGE="${FV_IMAGE:-runpod/pytorch:1.0.3-cu1281-torch291-ubuntu2404}"
-REMOTE="${FV_REMOTE:-gdrive:efv/commit-check-dev-1}"
+REMOTE="${FV_REMOTE:-gdrive:efv/commit-check-dev-2}"
 MAX_HOURS="${FV_MAX_HOURS:-6}"
 AFTER="${FV_AFTER:-stop}"
 RCLONE_CONF="${FV_RCLONE_CONF:-$HOME/.config/rclone/efv.conf}"
@@ -222,18 +222,18 @@ Or live on the pod:
   ssh -i $SSH_KEY -p $PORT root@$IP 'tail -f /workspace/execution-feedback-value/results/box.log'
 
 When finished ("upload confirmed" and "pod: $AFTER" at the end of box.log):
-  rclone --config $RCLONE_CONF copy $REMOTE results/commit-check-dev-1
-  rclone --config $RCLONE_CONF check $REMOTE results/commit-check-dev-1 --one-way
+  rclone --config $RCLONE_CONF copy $REMOTE results/commit-check-dev-2
+  rclone --config $RCLONE_CONF check $REMOTE results/commit-check-dev-2 --one-way
   runpodctl pod delete $POD_ID
   runpodctl pod list --all
 
 Then inspect the summaries and stopping rule:
   uv run python -m feedback_value.commit_check.analyze \\
-    --pauses results/commit-check-dev-1/commit_check_4b/workbench.pauses.jsonl \\
-    --episodes results/commit-check-dev-1/commit_check_4b/workbench.episodes.jsonl \\
-    --out results/commit_check_4b.json
+    --pauses results/commit-check-dev-2/commit_check_4b/workbench.pauses.jsonl \\
+    --episodes results/commit-check-dev-2/commit_check_4b/workbench.episodes.jsonl \\
+    --out results/commit_check_4b_v2.json
   uv run python -m feedback_value.commit_check.analyze \\
-    --pauses results/commit-check-dev-1/commit_check_9b/workbench.pauses.jsonl \\
-    --episodes results/commit-check-dev-1/commit_check_9b/workbench.episodes.jsonl \\
-    --out results/commit_check_9b.json
+    --pauses results/commit-check-dev-2/commit_check_9b/workbench.pauses.jsonl \\
+    --episodes results/commit-check-dev-2/commit_check_9b/workbench.episodes.jsonl \\
+    --out results/commit_check_9b_v2.json
 EOF

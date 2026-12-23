@@ -104,6 +104,101 @@ def _parts_breakdown(episodes: list[CommitEpisodeRecord], branch: str, undo: boo
     }
 
 
+def _mechanism_breakdown(
+    pauses: list[PauseRecord], episodes: list[CommitEpisodeRecord]
+) -> tuple[dict, dict, dict]:
+    """Decompose B_no_undo - C_no_undo by mechanism, write kind, and C_undo usage."""
+    p_by_key = {(p.query_id, p.pause_seed): p for p in pauses}
+    idx = {(e.query_id, e.pause_seed, e.cont_seed, e.branch, e.undo): e for e in episodes}
+    keys = sorted({(e.query_id, e.pause_seed, e.cont_seed) for e in episodes})
+
+    buckets = {
+        "wrong_both_rejected": [0, 0],
+        "wrong_b_rejected_c_passed": [0, 0],
+        "wrong_b_passed_c_rejected": [0, 0],
+        "right_both_rejected": [0, 0],
+        "right_one_sided_reject": [0, 0],
+        "other": [0, 0],
+    }
+    by_kind_keys: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
+
+    for k in keys:
+        p = p_by_key.get((k[0], k[1]))
+        kind = (p.planned_write_kind if p is not None else None) or "unknown"
+        by_kind_keys[kind].append(k)
+
+        b = idx.get(k + ("B", False))
+        c = idx.get(k + ("C", False))
+        if b is None or c is None or b.correct == c.correct:
+            continue
+        col = 0 if b.correct else 1
+        ok = b.planned_write_ok
+        if ok is False:
+            if b.review_failed and c.review_failed:
+                name = "wrong_both_rejected"
+            elif b.review_failed and not c.review_failed:
+                name = "wrong_b_rejected_c_passed"
+            elif not b.review_failed and c.review_failed:
+                name = "wrong_b_passed_c_rejected"
+            else:
+                name = "other"
+        elif ok is True:
+            if b.review_failed and c.review_failed:
+                name = "right_both_rejected"
+            elif bool(b.review_failed) != bool(c.review_failed):
+                name = "right_one_sided_reject"
+            else:
+                name = "other"
+        else:
+            name = "other"
+        buckets[name][col] += 1
+
+    mechanism = {
+        name: {"b_wins": bw, "c_wins": cw, "net": bw - cw}
+        for name, (bw, cw) in buckets.items()
+    }
+
+    def _rate(sub_k: list[tuple[str, int, int]], branch: str, undo: bool) -> float | None:
+        vals = [idx[k + (branch, undo)].correct for k in sub_k if k + (branch, undo) in idx]
+        return float(np.mean(vals)) if vals else None
+
+    by_kind: dict[str, dict] = {}
+    for kind in sorted(by_kind_keys):
+        sub_k = by_kind_keys[kind]
+        n = len(sub_k)
+        a_r = _rate(sub_k, "A", False)
+        b_r = _rate(sub_k, "B", False)
+        c_r = _rate(sub_k, "C", False)
+        cu_r = _rate(sub_k, "C", True)
+        cu_used = sum(
+            idx[k + ("C", True)].undo_calls > 0 for k in sub_k if k + ("C", True) in idx
+        )
+        by_kind[kind] = {
+            "n_episodes": n,
+            "a_no_undo": a_r,
+            "b_no_undo": b_r,
+            "c_no_undo": c_r,
+            "c_undo": cu_r,
+            "b_minus_c": (b_r - c_r) if (b_r is not None and c_r is not None) else None,
+            "c_undo_used": cu_used,
+        }
+
+    called = [
+        k
+        for k in keys
+        if k + ("C", True) in idx
+        and idx[k + ("C", True)].review_failed
+        and idx[k + ("C", True)].undo_calls > 0
+    ]
+    c_undo_when_called = {
+        "n_episodes": len(called),
+        "c_no_undo_correct": sum(idx[k + ("C", False)].correct for k in called if k + ("C", False) in idx),
+        "c_undo_correct": sum(idx[k + ("C", True)].correct for k in called),
+        "b_no_undo_correct": sum(idx[k + ("B", False)].correct for k in called if k + ("B", False) in idx),
+    }
+    return mechanism, by_kind, c_undo_when_called
+
+
 def stopping_rule(b_minus_c_9b: float, b_minus_c_4b: float) -> str:
     """Exact pre-specified stopping rule from docs/commit-check-spec.md."""
     if b_minus_c_9b <= 0.0:
@@ -157,6 +252,7 @@ def analyze_commit_check(
     c_undo_vs_no = _paired_contrast(by_query, groups_by_query, ("C", True), ("C", False), n_boot, seed)
     b_undo_vs_no = _paired_contrast(by_query, groups_by_query, ("B", True), ("B", False), n_boot, seed)
     b_vs_a = _paired_contrast(by_query, groups_by_query, ("B", False), ("A", False), n_boot, seed)
+    c_vs_a = _paired_contrast(by_query, groups_by_query, ("C", False), ("A", False), n_boot, seed)
     b_vs_d = _paired_contrast(by_query, groups_by_query, ("B", False), ("D", False), n_boot, seed)
     if "token_diff" in b_vs_d:
         b_vs_d["b_within_d_tokens"] = bool(b_vs_d["token_diff"] <= 0.0)
@@ -167,6 +263,7 @@ def analyze_commit_check(
         for u in (False, True)
     }
     c_undo_rate = parts["C_undo"]["undo_rate_after_any_reject"]
+    mechanism, by_kind, c_undo_when_called = _mechanism_breakdown(pauses, episodes)
 
     return {
         "n_pauses": n_pauses,
@@ -179,9 +276,13 @@ def analyze_commit_check(
         "cause_b_undo_minus_no_undo": b_undo_vs_no,
         "cause_c_undo_rate_after_reject": c_undo_rate,
         "cause_test_informative": bool(c_undo_rate >= 0.20),
+        "c_undo_when_called": c_undo_when_called,
         "b_minus_a_no_undo": b_vs_a,
+        "c_minus_a_no_undo": c_vs_a,
         "b_minus_d_no_undo": b_vs_d,
         "parts": parts,
+        "mechanism_b_minus_c_no_undo": mechanism,
+        "by_write_kind": by_kind,
     }
 
 
@@ -218,7 +319,8 @@ def format_report(r: dict) -> str:
         f"  2c. Undo rate after C reject: {100*r['cause_c_undo_rate_after_reject']:.1f}% "
         f"(informative >= 20%: {r['cause_test_informative']})",
         fmt_c("4a. B - A (no undo)", r["b_minus_a_no_undo"]),
-        fmt_c("4b. B - D (no undo)", r["b_minus_d_no_undo"]),
+        fmt_c("4b. C - A (no undo)", r["c_minus_a_no_undo"]),
+        fmt_c("4c. B - D (no undo)", r["b_minus_d_no_undo"]),
         "",
         "3. Parts (planned change wrong/right -> rejected -> ended right):",
     ]
@@ -230,6 +332,30 @@ def format_report(r: dict) -> str:
             f"(rejected {w['rejected']}, fixed {w['ended_right_after_reject']}); "
             f"right {rg['n']} (rejected {rg['rejected']}, ended right {rg['ended_right_after_reject']})"
         )
+    mech = r.get("mechanism_b_minus_c_no_undo") or {}
+    if mech:
+        lines += ["", "Mechanism decomposition of B - C (no undo, episode counts):"]
+        for name, m in mech.items():
+            if m["b_wins"] or m["c_wins"]:
+                lines.append(
+                    f"  {name:<28}: net {m['net']:+3d}  (B wins {m['b_wins']}, C wins {m['c_wins']})"
+                )
+    cu = r.get("c_undo_when_called") or {}
+    if cu.get("n_episodes"):
+        lines.append(
+            f"  When C_undo called undo after reject (n={cu['n_episodes']}): "
+            f"C={cu['c_no_undo_correct']}, C_undo={cu['c_undo_correct']}, B={cu['b_no_undo_correct']}"
+        )
+    by_kind = r.get("by_write_kind") or {}
+    if by_kind:
+        lines += ["", "By write kind (episode acc):"]
+        for kind, k in by_kind.items():
+            if k["b_minus_c"] is not None:
+                lines.append(
+                    f"  {kind:<18} (n={k['n_episodes']:>3}): A={k['a_no_undo']:.3f} B={k['b_no_undo']:.3f} "
+                    f"C={k['c_no_undo']:.3f} B-C={k['b_minus_c']:+.3f} C_undo={k['c_undo']:.3f} "
+                    f"(undo_used={k['c_undo_used']})"
+                )
     return "\n".join(lines)
 
 

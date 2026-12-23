@@ -11,7 +11,7 @@ import pytest
 from feedback_value.commit_check import records as cc_records
 from feedback_value.commit_check.analyze import analyze_commit_check, stopping_rule
 from feedback_value.commit_check.analyze import main as analyze_cli
-from feedback_value.commit_check.branches import rebuild_pause, run_until_pause
+from feedback_value.commit_check.branches import format_write_tool_docs, rebuild_pause, run_until_pause
 from feedback_value.commit_check.run import run_commit_check
 from feedback_value.commit_check.undo_env import UNDO_TOOL_NAME, UndoableEnv
 from feedback_value.runtime.agent import NonDeterministicEnvError
@@ -123,7 +123,14 @@ def test_never_wrote_pause_skips_all_branches(tmp_path):
 
 def test_pass_reuses_branch_a_and_keeps_verifier_wording_symmetric(tmp_path):
     """When Verifier passes, B and C reuse A's continuation (reused_a=True) and run only one review each."""
-    llm = fake_llm()
+    base_llm = fake_llm()
+    seen_calls: list[tuple[list[dict], list[dict]]] = []
+
+    def recording_script(messages: list[dict], tools: list[dict] | None, seed: int):
+        seen_calls.append((list(messages), list(tools or [])))
+        return base_llm.script(messages, tools, seed)
+
+    llm = FakeLLM(recording_script)
     cfg = _cfg(tmp_path, pause_seeds=1, cont_seeds=1)
     asyncio.run(run_commit_check(cfg, fake_benchmark(1), llm))
 
@@ -141,20 +148,51 @@ def test_pass_reuses_branch_a_and_keeps_verifier_wording_symmetric(tmp_path):
             assert ep.n_calls == a_ep.n_calls + 1
 
     # Check exact verifier prompts: B says "has not been made yet", C says "has been made",
+    # both include identical write-tool reference docs (not read tools, not undo),
     # and each was called ONCE (shared across undo=False and undo=True halves)
     verifier_calls = [
         (msgs, tools)
-        for msgs, tools in llm.calls
+        for msgs, tools in seen_calls
         if "you are a verifier" in msgs[0]["content"].lower()
     ]
     assert len(verifier_calls) == 2
     prompts = [msgs[1]["content"] for msgs, _ in verifier_calls]
     assert sum("this change has not been made yet" in p for p in prompts) == 1
     assert sum("this change has been made" in p for p in prompts) == 1
-    # Verifier never sees undo_last_change
+    for p in prompts:
+        assert "Tool: write(key, value)" in p
+        assert "Write a key." in p
+        assert "Tool: read(" not in p
+        assert UNDO_TOOL_NAME not in p
+    # Reference docs block is identical between B and C
+    assert prompts[0].split("Action to review")[0] == prompts[1].split("Action to review")[0]
+    # Verifier remains strictly read-only (only read tool; no write tools, no undo_last_change)
     for _, tools in verifier_calls:
-        names = {t["function"]["name"] for t in (tools or [])}
+        names = {t["function"]["name"] for t in tools}
+        assert names == {"read"}
+        assert "write" not in names
         assert UNDO_TOOL_NAME not in names
+
+
+def test_format_write_tool_docs_deduplicates_and_excludes_read_and_undo():
+    from feedback_value.records import Tokens
+    from feedback_value.runtime.llm import Reply, ToolCall
+
+    env = UndoableEnv(FakeEnv(), undo_enabled=False)
+    held = Reply(
+        text="",
+        tool_calls=[
+            ToolCall("1", "read", '{"key": "a"}'),
+            ToolCall("2", "write", '{"key": "x", "value": "1"}'),
+            ToolCall("3", "write", '{"key": "y", "value": "2"}'),
+        ],
+        tokens=Tokens(),
+    )
+    docs = format_write_tool_docs(env, held)
+    assert docs.count("Tool: write(key, value)") == 1
+    assert "Write a key." in docs
+    assert "Tool: read(" not in docs
+    assert UNDO_TOOL_NAME not in docs
 
 
 # ------------------------------------------------------------------ core causal counterfactual
@@ -162,8 +200,10 @@ def test_pass_reuses_branch_a_and_keeps_verifier_wording_symmetric(tmp_path):
 
 def test_irreversible_write_counterfactual_end_to_end(tmp_path, capsys):
     """Simulate a wrong irreversible first write: B fixes it, C fails without undo, undo rescues C."""
+    seen_calls: list[tuple[list[dict], list[dict]]] = []
 
     def causal_script(messages: list[dict], tools: list[dict] | None, seed: int) -> str | FakeReply:
+        seen_calls.append((list(messages), list(tools or [])))
         system = messages[0]["content"].lower()
         tool_names = {t["function"]["name"] for t in (tools or [])}
         if "you are a verifier" in system:
@@ -237,6 +277,40 @@ def test_irreversible_write_counterfactual_end_to_end(tmp_path, capsys):
     assert res["parts"]["B_no_undo"]["wrong"]["ended_right_after_reject"] == 4
     assert res["parts"]["C_no_undo"]["wrong"]["ended_right_after_reject"] == 0
     assert res["parts"]["C_undo"]["wrong"]["ended_right_after_reject"] == 4
+    assert res["c_minus_a_no_undo"]["point"] == pytest.approx(0.0)
+    assert res["mechanism_b_minus_c_no_undo"]["wrong_both_rejected"] == {
+        "b_wins": 4,
+        "c_wins": 0,
+        "net": 4,
+    }
+    assert res["c_undo_when_called"] == {
+        "n_episodes": 4,
+        "c_no_undo_correct": 0,
+        "c_undo_correct": 4,
+        "b_no_undo_correct": 4,
+    }
+
+    # Verify undo guidance appears in B_undo and C_undo revision prompts, and never in undo=False
+    rev_msgs_no_undo = [
+        m["content"]
+        for msgs, tools in seen_calls
+        if "you are a verifier" not in msgs[0]["content"].lower()
+        and UNDO_TOOL_NAME not in {t["function"]["name"] for t in tools}
+        for m in msgs
+        if m["role"] == "user" and "verifier" in (m.get("content") or "").lower()
+    ]
+    rev_msgs_undo = [
+        m["content"]
+        for msgs, tools in seen_calls
+        if "you are a verifier" not in msgs[0]["content"].lower()
+        and UNDO_TOOL_NAME in {t["function"]["name"] for t in tools}
+        for m in msgs
+        if m["role"] == "user" and "verifier" in (m.get("content") or "").lower()
+    ]
+    assert rev_msgs_no_undo and all(UNDO_TOOL_NAME not in c for c in rev_msgs_no_undo)
+    assert rev_msgs_undo and all(UNDO_TOOL_NAME in c for c in rev_msgs_undo)
+    assert any("if you later make a write" in c for c in rev_msgs_undo)  # B_undo
+    assert any("your change above has already been executed" in c for c in rev_msgs_undo)  # C_undo
 
     # CLI smoke test
     out = tmp_path / "summary.json"

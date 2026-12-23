@@ -78,3 +78,22 @@ dev config per model; offline tests with `FakeLLM`; a short analysis script.
 1. **The 2-point threshold.** Proposed because a smaller gap would be hard to confirm even on 530 queries.
 2. **Undo covering sent emails.** Proposed yes: deletes and sends are where taking back matters most.
 3. **One review, with no second look at the revised change.** Proposed yes, to keep B and C comparable.
+
+## Dev-v1 findings and v2 protocol fixes (2026-12-23)
+
+The initial dev run (`results/commit-check-dev-1`, schema 1, L40S, commit `6bbd25a`) passed the stopping rule
+on paper (`9B: B - C = +4.7 pts [+1.4, +9.0]`, `4B: +17.0 pts [+10.5, +23.9]`), but transcript inspection
+exposed two dev-probe confounds that must be removed before deciding whether to run on the 530 eval queries:
+
+1. **Read-only Verifier schema blindness:** Because `read_only=True` omits write tools from the Verifier's
+   callable `tools` list (listing only names in the system prompt), 39.7% (23/58) of 9B Branch B rejections
+   complained that valid write tools (`analytics.create_plot`) did not exist or had invalid parameter values.
+   That inflated B's false-alarm rate (42 vs 18 on 9B) and generated 6 of 9B's 10 net `B - C` episode wins
+   via `create_plot` false alarms. **Fix (schema 2):** include read-only reference documentation for the write
+   tool(s) called in the held reply identically in B's and C's review prompts (keeping `read_only=True`).
+2. **Unprompted `undo_last_change`:** Undo usage after C rejection was 13.1% (4B) and 15.6% (9B), below the
+   20% informativeness threshold, because the revision prompt never mentioned `undo_last_change`. **Fix
+   (schema 2):** add a neutral note in the `undo=True` revision prompt (in both B and C, after the identical
+   review) stating that `undo_last_change` is available to completely reverse the most recent write.
+
+Re-run on the same 60 dev queries (`gdrive:efv/commit-check-dev-2`) before committing any eval GPU budget.
