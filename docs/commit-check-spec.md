@@ -1,7 +1,7 @@
 # Spec: is a check worth more before a change than after it?
 
-Status: **draft for review, nothing built.** A dev-split test that decides whether this becomes the paper's main
-question. It changes neither `docs/PLAN.md` nor H1.
+Status: **built and run twice on the dev split; kept as a secondary analysis (decided 2026-12-24, see the end).**
+A dev-split test that decides whether this becomes the paper's main question. It changes neither `docs/PLAN.md` nor H1.
 
 **Question.** When an agent is about to change something, is the same review worth more just before the change
 than just after it, and is that because the change is hard to take back?
@@ -97,3 +97,32 @@ exposed two dev-probe confounds that must be removed before deciding whether to 
    review) stating that `undo_last_change` is available to completely reverse the most recent write.
 
 Re-run on the same 60 dev queries (`gdrive:efv/commit-check-dev-2`) before committing any eval GPU budget.
+
+## Dev-v2 results and decision (2026-12-24)
+
+The re-run (`gdrive:efv/commit-check-dev-2`, schema 2) finished on 2026-12-23. Both runs were re-analysed from their
+raw episode records. Accuracy in points, 90% intervals from a bootstrap over task templates (5,000 draws, so the ends
+can differ by a few tenths from the run's own report):
+
+| | 4B, dev-1 | 4B, dev-2 | 9B, dev-1 | 9B, dev-2 |
+|---|---|---|---|---|
+| B - C, no undo (main) | +17.0 [+10.4, +24.1] | +13.8 [+7.9, +20.0] | +4.7 [+1.5, +8.8] | **+1.85 [-2.2, +6.4]** |
+| B - A | +2.8 [-2.9, +9.0] | +3.0 [-3.4, +10.5] | +0.5 [-1.6, +2.9] | -4.2 [-7.5, -1.0] |
+| B - D | +2.4 [-4.3, +10.0] | +2.6 [-4.4, +10.3] | -1.4 [-3.4, +0.5] | -7.4 [-11.8, -3.5] |
+| C with undo - C | +1.4 [-1.4, +4.2] | +5.2 [+0.4, +10.2] | +0.5 [+0.0, +1.4] | +5.1 [+1.4, +9.6] |
+| Undo used after a failed review in C | 13% | 32% | 16% | 47% |
+| Right changes rejected, B | 64 of 108 | 76 of 116 | 42 of 164 | 72 of 176 |
+| Right changes rejected, C | 61 of 108 | 56 of 116 | 18 of 164 | 32 of 176 |
+
+**Decision: secondary analysis; H1 stays the main test.** The stopping rule gives this: the 9B is above 0 but under 2
+points. It is a near miss with a wide interval, not evidence that there is no effect.
+
+- **A late check does harm; an early check shows no clear gain.** C is below A in all four runs. B is not clearly above
+  A in any, and is below it for the 9B in dev-2.
+- **Undo recovers part of the loss,** and passed the 20% use threshold for both models. In dev-2 the 9B's C with undo
+  is level with A with undo (-0.5 [-2.2, +1.0]); for the 4B undo closes about a third of B - C. Dev-2 added the undo
+  note to the prompt, so this is the effect of the tool and the note together.
+- **The reviewer documentation did not lower the 9B's false alarms overall.** In B they fell on analytics (20 of 24 to
+  14 of 28) and rose in the other five domains. The cause has not been looked into.
+- **No more reviewer changes judged on these 60 queries.** They have now been used twice, and another try could pass 2
+  points by chance.
