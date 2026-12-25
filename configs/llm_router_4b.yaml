@@ -1,0 +1,30 @@
+# The LLM router: Qwen3.5-4B reads saved first steps and scores the eight candidates (docs/llm-router.md).
+# Run: python -m feedback_value.llm_router.run --config configs/llm_router_4b.yaml --stage dev   (then: --stage eval)
+model:
+  name: Qwen/Qwen3.5-4B          # FP8 weights, served by vLLM, as in H1
+  base_url: http://localhost:8000/v1
+  temperature: 0.0               # not the model card's: the scores come from log-probabilities, not from samples
+  presence_penalty: 0.0          # a penalty would count against naming the chosen option a second time
+  thinking: false
+  logprobs: 20                   # vLLM's default limit
+  concurrency: 64
+
+# Set to the hash that the dev stage prints once its checks pass, and commit it. Until then --stage eval refuses to run.
+prompt_hash: null
+
+write_first: true                # also ask for a short explanation that ends in a number
+write_max_tokens: 256            # a runaway guard for those replies
+
+preambles:                       # the line that the agents saw in H1 (runtime/envs/workbench.py)
+  workbench: "Today's date is Thursday, 2023-11-30 and the current time is 00:00:00. Remember the current date and time when completing tasks. Meetings must not start before 9am or end after 6pm."
+  musique: ""
+
+inputs:                          # saved Step1Records; the queries must be exactly those of configs/splits/
+  dev:
+    musique: results/pilot-4b-1/pilot_4b/musique.step1.jsonl
+    workbench: results/pilot-4b-1/pilot_4b/workbench.step1.jsonl
+  eval:
+    musique: results/h1-musique-1/h1/musique.step1.jsonl
+    workbench: results/h1-workbench-1/h1/workbench.step1.jsonl
+
+output_dir: results/llm_router_4b
