@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# From your Mac: run the Gemma 4 E4B smoke test or pilot on a Runpod L40S. The rules are in docs/gemma-pilot.md.
+# From your Mac: run the replication model's smoke test or pilot on a Runpod L40S. MODEL is ministral or gemma;
+# the rules are in docs/MODEL-pilot.md.
 #
-#   bash scripts/gpu/launch_gemma.sh smoke --dry-run     # checks only, no pod is created
-#   bash scripts/gpu/launch_gemma.sh smoke               # new pod, smoke test; the pod STAYS ON (and billing)
-#   bash scripts/gpu/launch_gemma.sh pilot --pod ID      # the pilot on that pod, which is deleted at the end
-#   bash scripts/gpu/launch_gemma.sh pilot               # the pilot on a new pod, if the first one is gone
+#   bash scripts/gpu/launch_replication.sh ministral smoke --dry-run  # checks only, no pod is created
+#   bash scripts/gpu/launch_replication.sh ministral smoke            # new pod, smoke test; the pod STAYS ON (and billing)
+#   bash scripts/gpu/launch_replication.sh ministral pilot --pod ID   # the pilot on that pod, which is deleted at the end
+#   bash scripts/gpu/launch_replication.sh ministral pilot            # the pilot on a new pod, if the first one is gone
 #
 # Two stages on purpose: read the smoke test's transcripts before you start the pilot.
 # Settings: FV_BRANCH (default: the current branch), FV_REMOTE, FV_AFTER (stop | delete | keep), FV_MAX_HOURS.
@@ -12,16 +13,23 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 die() { echo "ERROR: $*" >&2; exit 1; }
-usage() { sed -n '2,10p' "$0"; }
+usage() { sed -n '2,11p' "$0"; }
 
-STAGE="${1:-}"
-case "$STAGE" in
-  smoke) STAGE_CMD="bash scripts/serve_and_smoke.sh smoke 10 gemma"; AFTER="${FV_AFTER:-keep}" ;;
-  pilot) STAGE_CMD="bash scripts/serve_and_smoke.sh pilot gemma"; AFTER="${FV_AFTER:-delete}" ;;
+# LEAKS: this model's special tokens, which must not show up in any transcript.
+NAME="${1:-}"
+case "$NAME" in
+  ministral) MODEL="mistralai/Ministral-3-8B-Instruct-2512"; LEAKS='\[/?(TOOL_CALLS|ARGS|THINK|INST|TOOL_RESULTS)\]' ;;
+  gemma) MODEL="google/gemma-4-E4B-it"; LEAKS='<\|?(tool_call|channel)\|?>' ;;
   -h | --help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
 esac
-shift
+STAGE="${2:-}"
+case "$STAGE" in
+  smoke) STAGE_CMD="bash scripts/serve_and_smoke.sh smoke 10 $NAME"; AFTER="${FV_AFTER:-keep}" ;;
+  pilot) STAGE_CMD="bash scripts/serve_and_smoke.sh pilot $NAME"; AFTER="${FV_AFTER:-delete}" ;;
+  *) usage >&2; exit 2 ;;
+esac
+shift 2
 
 DRY_RUN=false
 POD_ID=""
@@ -33,12 +41,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-MODEL="google/gemma-4-E4B-it"
 REPO_URL="${FV_REPO_URL:-https://github.com/quangglammm/execution-feedback-value}"
 BRANCH="${FV_BRANCH:-$(git branch --show-current)}"
 GPU_ID="${FV_GPU_ID:-NVIDIA L40S}" # as in the H1 runs
 IMAGE="${FV_IMAGE:-runpod/pytorch:1.0.3-cu1281-torch291-ubuntu2404}"
-REMOTE="${FV_REMOTE:-gdrive:efv/$STAGE-gemma-1}"
+REMOTE="${FV_REMOTE:-gdrive:efv/$STAGE-$NAME-1}"
 MAX_HOURS="${FV_MAX_HOURS:-6}"
 RCLONE_CONF="${FV_RCLONE_CONF:-$HOME/.config/rclone/efv.conf}"
 SSH_KEY="${FV_SSH_KEY:-$HOME/.runpod/ssh/runpodctl-ssh-key}"
@@ -108,7 +115,7 @@ echo
 if [ -z "$POD_ID" ]; then
   echo "== 2. Creating the pod. Billing starts now"
   BILLING="a new pod"
-  CREATED="$(runpodctl pod create --name efv-gemma --gpu-id "$GPU_ID" --cloud-type SECURE --min-cuda-version 13.0 \
+  CREATED="$(runpodctl pod create --name "efv-$NAME" --gpu-id "$GPU_ID" --cloud-type SECURE --min-cuda-version 13.0 \
     --image "$IMAGE" --container-disk-in-gb 50 --volume-in-gb 80 --ports 22/tcp --wait)"
   read -r POD_ID _ <<<"$(printf '%s' "$CREATED" | pod_fields)"
   [ -n "$POD_ID" ] && [ "$POD_ID" != "-" ] || { POD_ID=""; die "no pod id in: $CREATED"; }
@@ -177,13 +184,13 @@ EOF
 if [ "$STAGE" = smoke ]; then
   cat <<EOF
 
-Read the transcripts before the pilot (docs/gemma-pilot.md). This must count 0 in every file:
-  grep -cE '<\|?(tool_call|channel)\|?>' $LOCAL/smoke/*/*.transcripts.jsonl
+Read the transcripts before the pilot (docs/$NAME-pilot.md). This must count 0 in every file:
+  grep -cE '$LEAKS' $LOCAL/smoke/*/*.transcripts.jsonl
 Then, if they look right:
-  bash scripts/gpu/launch_gemma.sh pilot --pod $POD_ID
+  bash scripts/gpu/launch_replication.sh $NAME pilot --pod $POD_ID
 EOF
 else
-  echo "Reports: $LOCAL/pilot_gemma/{workbench,musique}.report.json"
+  echo "Reports: $LOCAL/pilot_$NAME/{workbench,musique}.report.json"
 fi
 echo
 case "$AFTER" in

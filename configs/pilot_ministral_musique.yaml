@@ -1,0 +1,47 @@
+# Pilot on MuSiQue with Ministral 3 8B, the replication model: ~100 dev queries, alone / sc / verifier, R = 2, branch arm only.
+# Same as pilot_4b_musique.yaml except for the model, its sampling and the output paths (tests/test_splits.py checks this).
+# What it decides, and how to run it: docs/ministral-pilot.md
+# The pilot's records are separate from H1's (results/pilot_ministral/ vs results/h1/) and are never evaluated.
+benchmark: musique
+data_path: data/musique/musique_ans_v1.0_dev.jsonl
+query_ids_file: configs/splits/musique_dev.json   # frozen, 100 queries, none of them in the H1 runs
+
+model:
+  name: mistralai/Ministral-3-8B-Instruct-2512   # comes with FP8 weights; served by vLLM
+  base_url: http://localhost:8000/v1
+  temperature: 0.15              # the value in all the model card's examples (its text says "below 0.1"; see the doc)
+  top_p: 1.0                     # the card gives no top_p, top_k or penalty, so none is used
+  presence_penalty: 0.0          # watch the pilot's cut-off calls for repetition loops
+  thinking: false
+  # Pilot guard: deliberately generous, so truncation does not censor the call lengths that
+  # scripts/pilot_report.py uses to suggest the real guard.
+  # 8192, not WorkBench's 4096: at 4096 the last MuSiQue smoke test cut off 0.62% of its calls (limit 0.5%).
+  max_tokens: 8192
+  logprobs: 5
+  concurrency: 64
+
+seeds: 2              # R = 2
+step1_seeds: 1
+native_seeds: 0
+arms: [branch]        # native off
+candidates: [alone, sc, verifier]
+candidate_params:
+  sc_m: 3
+  verifier_loops: 2
+  debate_rounds: 2
+  max_subtasks: 3
+  dag_nodes: 4
+  dag_edges: 2
+  dag_seed: 0
+max_turns: 12
+max_tool_chars: 6000  # three paragraphs are ~2-3k chars; must not cut retrieved text
+
+fault_injection:
+  n_queries: 0
+  fraction: 0.5
+
+output:
+  step1: results/pilot_ministral/musique.step1.jsonl
+  episodes: results/pilot_ministral/musique.episodes.jsonl
+  transcripts: results/pilot_ministral/musique.transcripts.jsonl   # every agent's chat, for debugging
+  retrieval_cache: results/pilot_ministral/musique.retrieval_cache.jsonl

@@ -62,7 +62,7 @@ Then start the pod again (`runpodctl pod start POD_ID`; its port may change) and
     FV_REMOTE=gdrive:efv/smoke-5 FV_AFTER=keep bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh smoke 10
     FV_REMOTE=gdrive:efv/pilot-1 FV_AFTER=delete bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh pilot
     FV_REMOTE=gdrive:efv/pilot-4b-1 FV_AFTER=delete bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh pilot 4b
-    FV_REMOTE=gdrive:efv/pilot-gemma-1 FV_AFTER=delete bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh pilot gemma   # see gemma-pilot.md
+    FV_REMOTE=gdrive:efv/pilot-ministral-1 FV_AFTER=delete bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh pilot ministral   # see ministral-pilot.md
     FV_REMOTE=gdrive:efv/control-1 bash scripts/gpu/run.sh \
       bash -c "bash scripts/serve_and_smoke.sh smoke 10 && bash scripts/serve_and_smoke.sh control"
 

@@ -31,7 +31,7 @@ def run(tmp_path, capsys, llm, cfg=CFG, n=2, benchmark=None):
 def test_a_healthy_run_passes_every_check(tmp_path, capsys):
     ok, out = run(tmp_path, capsys, fake_llm())
     assert ok, out
-    assert out.count("PASS  ") == 9 and "FAIL" not in out  # no MuSiQue cache check on this benchmark
+    assert out.count("PASS  ") == 10 and "FAIL" not in out  # no MuSiQue cache check on this benchmark
     episodes = list(records.read_episodes(tmp_path / "fake.episodes.jsonl"))
     assert {(e.arm, e.candidate, e.seed) for e in episodes} == {
         (arm, c, 0) for arm in ("branch", "native") for c in records.CANDIDATES
@@ -98,6 +98,21 @@ def test_truncated_calls_fail_the_run(tmp_path, capsys):
 
     ok, out = run(tmp_path, capsys, FakeLLM(script))
     assert not ok and "FAIL  truncated-call rate" in out
+
+
+def test_thinking_with_thinking_off_fails_the_run(tmp_path, capsys):
+    base = fake_llm()
+
+    def script(messages, tools, seed):  # thinks only after a tool result
+        reply = base.script(messages, tools, seed)
+        reply = FakeReply(reply) if isinstance(reply, str) else reply
+        return replace(reply, thinking=50 if messages[-1]["role"] == "tool" else 0)
+
+    ok, out = run(tmp_path, capsys, FakeLLM(script))
+    assert not ok and "FAIL  thinking is really off" in out and ": 0 at the start of a turn" in out
+    thinking_on = CFG | {"model": CFG["model"] | {"thinking": True}}
+    ok, out = run(tmp_path / "on", capsys, FakeLLM(script), cfg=thinking_on)
+    assert ok and "NOTE  thinking is on" in out
 
 
 def test_without_requested_logprobs_the_signals_are_noted_not_checked(tmp_path, capsys):
@@ -192,7 +207,7 @@ def test_musique_run_also_checks_the_retrieval_cache(tmp_path, capsys):
         capsys.readouterr().out,
     )
     assert ok, out
-    assert "PASS  MuSiQue retrieval cache replays identical results" in out and out.count("PASS  ") == 11
+    assert "PASS  MuSiQue retrieval cache replays identical results" in out and out.count("PASS  ") == 12
     assert "0 of 0 expected" in out  # the control is WorkBench-only, so MuSiQue never has injected errors
 
 

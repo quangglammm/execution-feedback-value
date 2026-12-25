@@ -13,7 +13,7 @@ overview files (00 to 04); this file says how to build and run it.
 | Matching | Within each benchmark only, never across. B* = mean tokens of the unconstrained (lambda = 0) query-only router, estimated inside training folds. Both policies get B* as their allowance, and a gain counts only if pi_CL's realised spend stays within it (spend rule). pi_CL is tuned to 0.97 B*, because spend on held-out queries misses its target by a percent or two. What pi_CL spent beyond pi_OL is always reported next to the gain. |
 | Cross-benchmark plots | Cost shown normalised: tokens divided by that benchmark's single-agent mean. |
 | MuSiQue retriever | Closed pool: BM25 over the question's own 20 paragraphs. Index built once and frozen, hash recorded in the pre-registration. Fixed top-k, ties broken by paragraph id. Every query to result pair cached and replayed, so two arms issuing the same search see the same paragraphs. Supporting-paragraph recall@k reported per arm (`EpisodeRecord.extra["recall_at_k"]`). Retrieved text counts as input tokens. |
-| Models | **Qwen3.5-4B** FP8, thinking off, on both benchmarks: the 9B piloted at 72% on WorkBench, above the 60% limit; the 4B at 55% and 43% (`docs/pilots.md`). Replication: **Gemma 4 E4B**, thinking off, chosen on 2026-12-20 before any run of it; Ministral 3 8B only if E4B cannot be served or pilots outside 40-60%. Upper regime: Qwen4-35B-A3B. |
+| Models | **Qwen3.5-4B** FP8, thinking off, on both benchmarks: the 9B piloted at 72% on WorkBench, above the 60% limit; the 4B at 55% and 43% (`docs/pilots.md`). Replication on a second model: **stopped on 2026-12-25, no model left** (M6). The first choice, Gemma 4 E4B, could not be served with thinking off (`docs/gemma-pilot.md`); the fallback, Ministral 3 8B, piloted at 37% on WorkBench and 29% on MuSiQue, below 40% (`docs/ministral-pilot.md`). Upper regime: Qwen4-35B-A3B. |
 | Sampling | The model card's own settings for the mode we run. Qwen3.5-4B, non-thinking: temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5. The same for every candidate and both benchmarks. |
 | Candidates | K = 8, frozen on the dev split: alone, self-consistency, planner-executor, verifier, critic, two-level team, debate, random DAG. |
 | Inference | 5-fold CV grouped by query id, averaged over 10 fixed splits (since 2026-12-20, see `docs/control.md`); bootstrap over groups of related queries (B = 2000, fixed seed): the task template on WorkBench (69 templates x 10 tasks), questions linked by a shared single-hop fact on MuSiQue; one-sided alpha = 0.05. |
@@ -104,15 +104,20 @@ numbers, not measured.
 | Output | Per controller and benchmark: unmatched gain, matched gain, bounds, tool calls per episode; the shared ladder plot (best fixed arm, pi_OL, K = 2 gate, pi_CL, controllers). Secondary: WorkBench to PlanCraft telemetry transfer, descriptive. |
 | Done when | MANTA reproduces its published headline within a stated tolerance; tokens per episode logged for every controller call; per controller: supported if unmatched gain > 0 and the matched gain's upper 95% bound is below half the unmatched gain. |
 
-### M6. Replication, upper regime, secondary cells
+### M6. Upper regime, secondary cells
+
+**The replication of H1 on a second model was stopped on 2026-12-25, before any evaluation query was run.** Both models
+named in advance failed the checks set for them, and the plan names no third. A new model would cost more and was judged
+unlikely to change the conclusion. The paper must therefore say that H1 rests on one model, Qwen3.5-4B, and that Gemma 4 E4B
+and Ministral 3 8B were tried and ruled out by those checks. Their pilots used dev queries only and say nothing about H1.
 
 | | |
 |---|---|
-| New code | Configs for Gemma 4 E4B and Qwen4-35B-A3B; PlanCraft and MATH-500 environments in `runtime/envs/`; the cross-cell descriptive panel (Delta_info against single-agent accuracy). |
+| New code | Config for Qwen4-35B-A3B; PlanCraft and MATH-500 environments in `runtime/envs/`; the cross-cell descriptive panel (Delta_info against single-agent accuracy). |
 | Reused | The whole H1 to H3 pipeline unchanged. |
-| Runs | Gemma 4 E4B on the two primary cells (same design as M1 and M2), after its own pilot. PlanCraft 150 x R = 3. MATH-500 150 x R = 3 (no external feedback; expect near zero). Qwen4-35B-A3B on the four benchmarks, 150 x R = 3. Optional thinking-on single-agent competitor, about 900 runs. |
+| Runs | PlanCraft 150 x R = 3. MATH-500 150 x R = 3 (no external feedback; expect near zero). Qwen4-35B-A3B on the four benchmarks, 150 x R = 3. Optional thinking-on single-agent competitor, about 900 runs. |
 | Output | Per-cell Delta_info with CIs; descriptive panel without a fitted curve; H3 replications in MuSiQue and PlanCraft. |
-| Done when | Each cell satisfies the M0 guards (own `max_tokens`, truncation under 0.5%); the replication is reported whatever its sign. |
+| Done when | Each cell satisfies the M0 guards (own `max_tokens`, truncation under 0.5%); each cell is reported whatever its sign. |
 
 ## 4. Order of work and dependencies
 

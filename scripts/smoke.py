@@ -38,6 +38,7 @@ from feedback_value.runtime.llm import LLM, Reply
 from feedback_value.runtime.prompts import QA_ANSWER_FORMAT
 
 TRUNCATION_TARGET = 0.005  # the plan's per-arm limit on calls that hit the max_tokens guard
+THINKING_TARGET = 0.01  # share of the output that may be thinking when the config turns thinking off
 
 
 # ------------------------------------------------------------------ watching the model
@@ -51,6 +52,7 @@ class UsageTap:
     replies: list[Reply] = field(default_factory=list)
     prompt_chars: list[int] = field(default_factory=list)  # size of each prompt, for a plausibility check
     own_limit: list[bool] = field(default_factory=list)  # did the call ask for its own max_tokens?
+    after_tool: list[bool] = field(default_factory=list)  # did the prompt end in a tool result?
     errors: list[str] = field(default_factory=list)
 
     async def chat(
@@ -71,6 +73,7 @@ class UsageTap:
             raise
         self.replies.append(reply)
         self.own_limit.append(max_tokens is not None)
+        self.after_tool.append(messages[-1]["role"] == "tool")
         self.prompt_chars.append(len(json.dumps(messages)) + len(json.dumps(tools or [])))
         return reply
 
@@ -141,6 +144,7 @@ def run_smoke(cfg: dict, n: int, llm: LLM, outdir: Path, benchmark: Benchmark | 
         check_ledger_matches_server(step1s, episodes, tap),
         check_usage_is_plausible(tap),
         check_truncation(episodes, tap),
+        check_thinking_is_off(cfg, tap),
         check_uncertainty_signals(cfg, step1s),
         check_step1_replays(benchmark, cfg, step1s),
         *(
@@ -283,6 +287,23 @@ def check_truncation(episodes, tap: UsageTap) -> bool:
         rate < TRUNCATION_TARGET,
         "truncated-call rate under 0.5%",
         f"{cut}/{len(guarded)} = {rate:.4f}; {recorded} in episode records",
+    )
+
+
+def check_thinking_is_off(cfg: dict, tap: UsageTap) -> bool:
+    """With thinking off, under 1% of the output may be thinking. A model can think anyway (Gemma did in its
+    first smoke test): we pay for those tokens, but their text is in no record."""
+    if cfg["model"].get("thinking", False):
+        print("NOTE  thinking is on, so thinking tokens are expected")
+        return True
+    thought = [after for r, after in zip(tap.replies, tap.after_tool, strict=True) if r.tokens.thinking]
+    share = tap.tokens.thinking / max(1, tap.tokens.output)
+    after_tool = sum(thought)
+    return report(
+        share < THINKING_TARGET,
+        "thinking is really off (under 1% of the output)",
+        f"{share:.1%} of the output, in {len(thought)} of {len(tap.replies)} calls: "
+        f"{len(thought) - after_tool} at the start of a turn, {after_tool} after a tool result",
     )
 
 
