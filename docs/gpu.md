@@ -74,6 +74,9 @@ hours would end it early, and it refuses to start if anything differs from `docs
 Use a new `FV_REMOTE` folder whenever prompts, sampling or the model change, and a fresh `results/` with it:
 a run skips every episode it finds already recorded. The settings are listed at the top of `run.sh`.
 
+The LLM router has a launcher that does all of the above from your machine: `scripts/gpu/launch_llm_router.sh`, see
+[llm-router.md](llm-router.md).
+
 From your machine, while it runs and afterwards:
 
     rclone --config ~/.config/rclone/efv.conf cat gdrive:efv/pilot-1/box.log      # progress, refreshed at each upload

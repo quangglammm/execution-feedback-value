@@ -202,22 +202,19 @@ Order: commit these rules; build and test; dev queries; commit the final prompt;
 
 ## Run it
 
-The pod needs only the saved first steps. Put them where `run.sh` fetches earlier results from, from the Mac:
+From the Mac. The script uploads the saved first steps, rents the pod, installs everything and starts the calls. Dev
+queries first; the pod stops itself afterwards:
 
-    for f in pilot-4b-1/pilot_4b/{musique,workbench} h1-musique-1/h1/musique h1-workbench-1/h1/workbench; do
-      rclone --config ~/.config/rclone/efv.conf copyto results/$f.step1.jsonl gdrive:efv/llm-router-1/$f.step1.jsonl
-    done
+    bash scripts/gpu/launch_llm_router.sh dev --dry-run     # checks only, no pod is created
+    bash scripts/gpu/launch_llm_router.sh dev
 
-On the pod, dev queries first:
+When the checks pass, put the printed hash into both `configs/llm_router_*.yaml`, commit and push. Then the 4B's
+evaluation queries, the 9B's dev check and, if it passes, the 9B's evaluation queries (`eval` refuses to start before
+that commit). The pod deletes itself once the results are uploaded:
 
-    FV_REMOTE=gdrive:efv/llm-router-1 bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh llm_router 4b dev
+    bash scripts/gpu/launch_llm_router.sh eval --pod ID     # without --pod: on a new pod
 
-When the checks pass, put the printed hash into both `configs/llm_router_*.yaml`, commit and push. Then the 9B's dev
-check and the evaluation queries (`eval` refuses to start before that commit):
-
-    FV_REMOTE=gdrive:efv/llm-router-1 bash scripts/gpu/run.sh bash -c '
-      bash scripts/serve_and_smoke.sh llm_router 4b eval
-      bash scripts/serve_and_smoke.sh llm_router 9b dev && bash scripts/serve_and_smoke.sh llm_router 9b eval'
+The script prints the commands that follow the run and fetch the results into `results/llm_router_*`.
 
 On the Mac, for `4b` and then `9b`, the control before the analysis:
 
