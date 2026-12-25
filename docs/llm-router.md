@@ -121,12 +121,18 @@ MuSiQue never had a positive control, so a null there could not count as one. Th
 | Worlds | Share lost | Knowing the error is worth | Pass rule |
 |---|---|---|---|
 | 20 planted | 0.35 | 6.9 points (H1's control: 7.3) | at least 16 "supported" |
-| 100 null | 0.35 | nothing | at most 8 "supported" |
+| 100 null | 0.35 | nothing | at most 12 "supported" (first 8, see below) |
 | 100 planted, for power only | 0.25 | 4.6 points | none, reported |
 | 100 planted, for power only | 0.18 | 3.0 points | none, reported |
 
 "Supported" here is H1's rule alone, without the shuffle test below, and B* is H1's own, not set again on the planted outcomes.
 The 425 calls go to a file of their own, so that they cannot mix with the real scores.
+
+**The limit on false alarms was raised from 8 to 12 on 2026-12-25,** after the code was written and before any model call. The
+finished control was run at full size with invented scores: 7 of 100 null worlds were "supported", with a mean gain of -0.1
+points. H1's simulation also had 7 in 100. H1's interval is a little too narrow, so the rate is nearer 7% than the intended
+5%, and at 7% a sound control would have broken the old limit 27% of the time. It breaks the new one 2% of the time, and a
+control with a rate of 20% still fails 97% of the time. The verdict on the real outcomes is protected by the shuffle test.
 
 The control uses evaluation records, because no others have all eight candidates on MuSiQue. It prints only these
 counts, never the result on the real outcomes. **If it fails, the real analysis is not run** until we have decided what to do,
@@ -193,6 +199,33 @@ not touched, so H1's freeze check must still pass. Tests run offline: a `FakeLLM
 found, and one that ignores step 1 must not.
 
 Order: commit these rules; build and test; dev queries; commit the final prompt; scores; control; real analysis, once.
+
+## Run it
+
+The pod needs only the saved first steps. Put them where `run.sh` fetches earlier results from, from the Mac:
+
+    for f in pilot-4b-1/pilot_4b/{musique,workbench} h1-musique-1/h1/musique h1-workbench-1/h1/workbench; do
+      rclone --config ~/.config/rclone/efv.conf copyto results/$f.step1.jsonl gdrive:efv/llm-router-1/$f.step1.jsonl
+    done
+
+On the pod, dev queries first:
+
+    FV_REMOTE=gdrive:efv/llm-router-1 bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh llm_router 4b dev
+
+When the checks pass, put the printed hash into both `configs/llm_router_*.yaml`, commit and push. Then the 9B's dev
+check and the evaluation queries (`eval` refuses to start before that commit):
+
+    FV_REMOTE=gdrive:efv/llm-router-1 bash scripts/gpu/run.sh bash -c '
+      bash scripts/serve_and_smoke.sh llm_router 4b eval
+      bash scripts/serve_and_smoke.sh llm_router 9b dev && bash scripts/serve_and_smoke.sh llm_router 9b eval'
+
+On the Mac, for `4b` and then `9b`, the control before the analysis:
+
+    d=results/llm_router_4b
+    runs() { echo "--step1 results/h1-$1-1/h1/$1.step1.jsonl --episodes results/h1-$1-1/h1/$1.episodes.jsonl --reads $d/$1.jsonl"; }
+    uv run python -m feedback_value.llm_router.control $(runs musique) --control-reads $d/control_musique.jsonl --out $d/control.json
+    uv run python -m feedback_value.llm_router.analyze $(runs musique) --control $d/control.json --out $d/musique.json
+    uv run python -m feedback_value.llm_router.analyze $(runs workbench) --control $d/control.json --out $d/workbench.json
 
 ## Decided on 2026-12-25
 
