@@ -1,6 +1,8 @@
 # Smoke test and pilot for the replication model, Ministral 3 8B
 
-Status: **the rules and the temperature below were fixed on 2026-12-25, before the first run. The first smoke test passed the same day (below); the pilot has not been run.**
+Status: **the rules and the temperature below were fixed on 2026-12-25, before the first run. The smoke test passed and the
+pilot missed the band on both benchmarks the same day (below), so by the rules Ministral is not used. The replication was then
+stopped, with no third model ([PLAN.md](PLAN.md), M6).**
 Gemma 4 E4B, the first choice, failed its last smoke test ([gemma-pilot.md](gemma-pilot.md)), so the fallback that
 [PLAN.md](PLAN.md) named on 2026-12-20 takes its place. This comes before the replication's pre-registration. It
 uses dev queries only and says nothing about H1.
@@ -71,6 +73,27 @@ Qwen; they come mostly from read-only helpers that try to write. Ministral somet
 `company_directory.find_email_address` to `company_directory` (13 calls, 12 of them on one query); this is the model, not
 the serving. The two parts took 585 and 549 seconds, against 290 and 253 for Qwen's 4B, for about the same number of
 output tokens on WorkBench and fewer on MuSiQue: the server itself is slower with this model.
+
+## The pilot (2026-12-25, `pilot-ministral-1`, commit `4be750e`)
+
+| | WorkBench (60 queries) | MuSiQue (100 queries) |
+|---|---|---|
+| `alone`, 95% interval | **36.7%** (24.8-48.5) | **29.0%** (20.5-37.5) |
+| `sc` / `verifier` | 35.0% / 30.8% | 30.0% / 19.5% |
+| `alone`, Qwen 4B's pilot, same queries | 55.0% | 43.0% |
+| Difference, +- one standard error | -18.3 +- 6.7 points | -14.0 +- 4.7 points |
+| Calls cut off | 2 of 2,392 | 0 of 8,308 |
+
+**By the rules, Ministral cannot be used**: WorkBench decides, and 36.7% is below 40%. The interval reaches into the band,
+but the rule is applied to the point estimate, as it was for the other models.
+
+It does not look like a serving fault. Only 3 of the 76 wrong WorkBench runs of `alone` contain a tool error, and no
+special tokens reached any text. On MuSiQue, `alone` used up its 12 turns in 64 of 200 runs (Qwen 4B: 12). One MuSiQue
+episode of `verifier` is missing (599 of 600): the model gave an empty reply, which the chat template then refused.
+
+**Speed.** vLLM's front end, not the GPU, set the pace: it builds the Mistral parser anew for each request, about 48 ms each
+time on one CPU core, so about 4 requests ran at once where Qwen had about 60. If this model is served again, try
+`--api-server-count 8` first (not tested).
 
 ## Run it
 
