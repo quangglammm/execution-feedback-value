@@ -57,7 +57,9 @@ case "$MODEL" in
     # Our copy of the model's chat template puts a reply's text before its tool calls (see the top of that file).
     # Text only: images, audio and video off also skips the vision path, which crashed under FP8 in vLLM 0.23 to 0.32.
     MODEL_FLAGS=(--tool-call-parser gemma4 --reasoning-parser gemma4
-      --chat-template configs/gemma4_chat_template.jinja --limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}') ;;
+      --chat-template configs/gemma4_chat_template.jinja --limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}'
+      --logits-processors no_thinking:NoThinking)
+    export PYTHONPATH="$PWD/scripts/gpu${PYTHONPATH:+:$PYTHONPATH}" ;; # where vLLM finds no_thinking.py
   *) echo "no serving flags for $MODEL; add them here"; exit 2 ;;
 esac
 PORT=8000

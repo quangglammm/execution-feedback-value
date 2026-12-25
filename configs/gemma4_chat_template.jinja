@@ -1,12 +1,9 @@
 {#
   Changed copy of google/gemma-4-E4B-it's chat_template.jinja (Apache 2.0), revision
   4ecc2ba63bcac23ba4a767fc87025b1450f84c9c, sha256 0a2c8073c878ab1da004bee933a998606537bbb62016310352c7285c3f01c5b5.
-  Two changes, each marked CHANGED. Tested in tests/test_gemma_serving.py; the reasons are in docs/gemma-pilot.md.
-  1. When a message has both text and tool calls, the text is written before the calls, as the model wrote it. The
-     original writes it after the tool results and closes the turn without opening a new one, so the model would be
-     asked to go on from a finished turn.
-  2. With thinking off, an empty thought block stands wherever the model starts to write: at the start of its turn
-     (as in vLLM's template) and after a tool result (our addition). Without it the model sometimes thinks anyway.
+  One change, marked CHANGED: when a message has both text and tool calls, the text is written before the calls,
+  as the model wrote it. The original writes it after the tool results and closes the turn without opening a new
+  one, so the model would be asked to go on from a finished turn. Tested in tests/test_gemma_serving.py.
 #}
 {#
   Template: Google Gemma 4 Canonical Chat Template
@@ -236,18 +233,12 @@
 {#- Loop through messages -#}
 {%- for message in loop_messages -%}
     {%- if message['role'] != 'tool' -%}
-    {%- set after_tool_result = ns.prev_message_type == 'tool_response' -%}
     {%- set ns.prev_message_type = None -%}
     {%- set role = 'model' if message['role'] == 'assistant' else message['role'] -%}
     {#- Detect continuation using tracked state — O(1) instead of O(n) backward scan -#}
     {%- set continue_same_model_turn = (role == 'model' and ns.prev_non_tool_role == 'assistant') -%}
     {%- if not continue_same_model_turn -%}
         {{- '<|turn>' + role + '\n' }}
-    {%- endif -%}
-    {#- CHANGED: the empty thought block, so that the history reads as it did when the model wrote this message. -#}
-    {%- if role == 'model' and not enable_thinking and not (message.get('reasoning') or message.get('reasoning_content'))
-        and (after_tool_result or not continue_same_model_turn) -%}
-        {{- '<|channel>thought\n<channel|>' -}}
     {%- endif -%}
 
     {#- Render reasoning/reasoning_content as thinking channel -#}
@@ -403,9 +394,5 @@
         {{- '<|turn>model\n' -}}
     {%- elif ns.prev_message_type == 'tool_response' and enable_thinking -%}
         {{- '<|channel>thought\n' -}}
-    {%- endif -%}
-    {#- CHANGED: the empty thought block, at the start of a turn and after a tool result. -#}
-    {%- if not enable_thinking and ns.prev_message_type != 'tool_call' -%}
-        {{- '<|channel>thought\n<channel|>' -}}
     {%- endif -%}
 {%- endif -%}
