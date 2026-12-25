@@ -1,7 +1,7 @@
 # Smoke test and pilot for the replication model, Gemma 4 E4B
 
-Status: **two smoke tests failed on 2026-12-25 (below); the third, with a new fix, has not been run.** This comes before
-the replication's pre-registration. It uses dev queries only and says nothing about H1.
+Status: **closed. All three smoke tests failed on 2026-12-25, so by the rules below Gemma is not used.** This came before
+the replication's pre-registration. It used dev queries only and says nothing about H1.
 
 ## What it decides
 
@@ -47,13 +47,13 @@ pay for those tokens, but their text is in no record. `scripts/gpu/no_thinking.p
 opening token `<|channel>` impossible for every request. The model may then reason in plain text instead, which is at
 least recorded. This is a change to how the model is served, so the paper has to state it.
 
-## The smoke tests so far (2026-12-25, 10 queries per benchmark)
+## The smoke tests (2026-12-25, 10 queries per benchmark)
 
-| | First, `smoke-gemma-1`, commit `259efd9` | Second, `smoke-gemma-2`, commit `70bde9a` |
-|---|---|---|
-| Thinking, share of the output, WorkBench / MuSiQue | 12% / 20% | 78% / 85% |
-| Copied answers, MuSiQue | 5 of 160 | 9 of 160 |
-| `alone` correct, WorkBench / MuSiQue | 3 of 18 / 1 of 20 | 8 of 17 / 4 of 20 |
+| | First, `smoke-gemma-1`, commit `259efd9` | Second, `smoke-gemma-2`, commit `70bde9a` | Third, `smoke-gemma-3`, commit `b200b4f` |
+|---|---|---|---|
+| Thinking, share of the output, WorkBench / MuSiQue | 12% / 20% | 78% / 85% | 10.8% / 9.0% |
+| Copied answers, MuSiQue | 5 of 160 | 9 of 160 | 3 of 160 |
+| `alone` correct, WorkBench / MuSiQue | 3 of 18 / 1 of 20 | 8 of 17 / 4 of 20 | 2 of 18 / 3 of 20 |
 
 **First.** Tool calls worked: no special tokens in the text, no failed calls, none cut off. It failed on copied
 answers, such as an empty "The answer is" or `<answer>`. This is how the model writes, not how it is served, and such
@@ -67,29 +67,15 @@ start of a turn. That was a mistake: the model wrote its thoughts right after th
 and E4B do not use this block. It is removed again. Accuracy was higher because the model was thinking. We do not
 switch to thinking on for that reason: H1 ran with thinking off, and that would be choosing the setup by its results.
 
-## Run it
+**Third.** The block on `<|channel>` worked, but the model got around it: it reasoned in plain text and then wrote the
+closing token `<channel|>`. vLLM counts everything before that token as thinking and drops the text. This happened in 44
+of 1,938 calls. It was seen directly in one WorkBench step 1, whose saved logprobs hold about 1,000 tokens of planning
+while its recorded thought is empty; no raw text was saved for the other 43, so the same cause is assumed there.
 
-Push first. From the Mac, smoke first, with a new results folder each time something changed:
+## Outcome
 
-    FV_REMOTE=gdrive:efv/smoke-gemma-3 bash scripts/gpu/launch_gemma.sh smoke            # add --pod ID to reuse a pod
+By the third row of the rules, Gemma cannot be served with thinking off. It was not piloted. The replication goes on
+with Ministral 3 8B: [ministral-pilot.md](ministral-pilot.md).
 
-The pod stays on, and billing, because the transcripts have to be read before the pilot is worth running. Besides the
-PASS lines, look for these in the smoke log and the transcripts:
-
-- **Tool calls are real calls.** No `<|tool_call>`, `call:` or `<|channel>` in any reply's text.
-- **Thinking is really off** (the smoke checks this), and no reply is empty but cost many tokens. With the opening token
-  blocked, also look for thoughts written as plain text, such as a reply that starts with `thought`.
-- **No agent says that a tool is missing.** On the first Qwen smoke this hurt only the team candidates.
-- **P(True)** is there for at least half of step 1 (the smoke checks this).
-
-Then the pilot:
-
-    bash scripts/gpu/launch_gemma.sh pilot --pod ID
-
-Reports: `results/pilot_gemma/{workbench,musique}.report.json`. The 9B's pilot took 22 minutes on the same GPU. Gemma's
-speed is not known.
-
-## After it
-
-The replication gets its own pre-registration before any evaluation query is run: the H1 rule unchanged, and
-[H1 with templates held out](h1-new-templates.md) as a secondary analysis.
+Blocking the closing token as well might pass the check, but it would be a fourth attempt after a limit of three, and
+the model would still write the same reasoning, as visible text.
