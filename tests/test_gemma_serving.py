@@ -1,4 +1,4 @@
-"""How the GPU script serves each model, and the change we made to Gemma's chat template."""
+"""How the GPU script serves each model, and the changes we made to Gemma's chat template."""
 
 from __future__ import annotations
 
@@ -16,12 +16,14 @@ def call(name: str, call_id: str) -> dict:
 
 
 SYSTEM, USER = {"role": "system", "content": "SYS"}, {"role": "user", "content": "TASK"}
-START = "<bos><|turn>system\nSYS<turn|>\n<|turn>user\nTASK<turn|>\n<|turn>model\n"
+NO_THOUGHT = "<|channel>thought\n<channel|>"  # thinking is off: stands wherever the model starts to write
+START = f"<bos><|turn>system\nSYS<turn|>\n<|turn>user\nTASK<turn|>\n<|turn>model\n{NO_THOUGHT}"
+REVISE = f"<turn|>\n<|turn>user\nREVISE<turn|>\n<|turn>model\n{NO_THOUGHT}"
 CALL = '<|tool_call>call:email.search{q:<|"|>x<|"|>}<tool_call|>'
 
 
 def answer(text: str) -> str:
-    return f'<|tool_response>response:email.search{{value:<|"|>{text}<|"|>}}<tool_response|>'
+    return f'<|tool_response>response:email.search{{value:<|"|>{text}<|"|>}}<tool_response|>{NO_THOUGHT}'
 
 
 def turn(text: str | None, call_id: str, result: str) -> list[dict]:
@@ -50,17 +52,23 @@ def test_a_tool_call_without_text(render):
 
 def test_a_user_message_after_a_tool_result_closes_the_turn(render):
     prompt = render([SYSTEM, USER, *turn("THOUGHT", "a", "ONE"), {"role": "user", "content": "REVISE"}])
-    assert prompt == (
-        f"{START}THOUGHT{CALL}{answer('ONE')}<turn|>\n<|turn>user\nREVISE<turn|>\n<|turn>model\n"
-    )
+    result = answer("ONE").removesuffix(NO_THOUGHT)  # the model wrote nothing after this result
+    assert prompt == f"{START}THOUGHT{CALL}{result}{REVISE}"
 
 
 def test_a_final_answer_after_tool_results(render):
     done = [{"role": "assistant", "content": "DONE"}, {"role": "user", "content": "REVISE"}]
     prompt = render([SYSTEM, USER, *turn("THOUGHT", "a", "ONE"), *done])
-    assert prompt == (
-        f"{START}THOUGHT{CALL}{answer('ONE')}DONE<turn|>\n<|turn>user\nREVISE<turn|>\n<|turn>model\n"
+    assert prompt == f"{START}THOUGHT{CALL}{answer('ONE')}DONE{REVISE}"
+
+
+def test_the_next_prompt_begins_with_the_last_one_and_the_reply(render):
+    """So the model sees its own past as it was, and vLLM's prefix cache keeps working."""
+    before = [SYSTEM, USER, *turn("THOUGHT", "a", "ONE")]
+    assert render([SYSTEM, USER, *turn("THOUGHT", "a", "ONE")]).startswith(
+        f"{render([SYSTEM, USER])}THOUGHT{CALL}"
     )
+    assert render([*before, *turn(None, "b", "TWO")]).startswith(f"{render(before)}{CALL}")
 
 
 # ------------------------------------------------------------------ the serving script
