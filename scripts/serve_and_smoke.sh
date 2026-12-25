@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# On the rented GPU box: serve Qwen3.5 with vLLM, run one stage of M0, tar results/.
+# On the rented GPU box: serve the stage's model (Qwen3.5 or Gemma 4) with vLLM, run one stage of M0, tar results/.
 #
-#   bash scripts/serve_and_smoke.sh smoke [N]          # smoke test, N queries per benchmark (default 10)
-#   bash scripts/serve_and_smoke.sh pilot [4b]         # M0 pilot on both benchmarks + pilot report (default: the 9B)
+#   bash scripts/serve_and_smoke.sh smoke [N] [gemma]  # smoke test, N queries per benchmark (default 10; default model: the 4B)
+#   bash scripts/serve_and_smoke.sh pilot [4b|gemma]   # M0 pilot on both benchmarks + pilot report (default: the 9B)
 #   bash scripts/serve_and_smoke.sh control            # fault-injection run + the positive control built on it
 #   bash scripts/serve_and_smoke.sh h1 [musique]       # the full H1 run (default: workbench), checked but NOT analysed
 #   bash scripts/serve_and_smoke.sh commit_check [4b|9b] # dev-split commit-check run + summary (default: 4b)
@@ -12,7 +12,7 @@
 # Idempotent: reuses a server that is already up, and never kills one it did not start. Needs
 # `uv sync --group workbench --group data`, data/workbench and data/musique (see docs/data.md) and
 # `pip install "vllm>=0.17"` (or the vLLM docker image). Flags follow the vLLM recipe for
-# Qwen3.5-9B (recipes.vllm.ai/Qwen/Qwen3.5-9B), plus FP8 and prefix caching.
+# each model (recipes.vllm.ai/Qwen/Qwen3.5-9B, recipes.vllm.ai/Google/gemma-4-E4B-it), plus FP8 and prefix caching.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,13 +20,20 @@ STAGE="${1:-smoke}"
 N="${2:-10}"
 PILOT="pilot" # names the pilot's configs (configs/<PILOT>_<benchmark>.yaml) and its folder (results/<PILOT>/)
 case "$STAGE" in
-  smoke) CONFIG="configs/smoke_workbench.yaml" ;;
+  smoke)
+    case "${3:-4b}" in
+      4b) SMOKE="smoke" ;;
+      gemma) SMOKE="smoke_gemma" ;;
+      *) echo "unknown smoke model $3 (4b | gemma)"; exit 2 ;;
+    esac
+    CONFIG="configs/${SMOKE}_workbench.yaml" ;;
   control) CONFIG="configs/h1_workbench_control.yaml" ;;
   pilot)
     case "${2:-9b}" in
       9b) ;;
       4b) PILOT="pilot_4b" ;;
-      *) echo "unknown pilot model $2 (9b | 4b)"; exit 2 ;;
+      gemma) PILOT="pilot_gemma" ;;
+      *) echo "unknown pilot model $2 (9b | 4b | gemma)"; exit 2 ;;
     esac
     CONFIG="configs/${PILOT}_workbench.yaml" ;;
   h1)
@@ -43,6 +50,16 @@ case "$STAGE" in
 esac
 # Serve the model the stage's config asks for (a stage's two benchmarks use the same one).
 MODEL="$(sed -n 's/^  name: *\([^ ]*\).*/\1/p' "$CONFIG")"
+# How each model writes tool calls and thinking: the parsers its vLLM recipe gives.
+case "$MODEL" in
+  Qwen/*) MODEL_FLAGS=(--tool-call-parser qwen3_coder --reasoning-parser qwen3) ;; # needs vLLM >= 0.17.0
+  google/gemma-4-*)
+    # Our copy of the model's chat template puts a reply's text before its tool calls (see the top of that file).
+    # Text only: images, audio and video off also skips the vision path, which crashed under FP8 in vLLM 0.23 to 0.32.
+    MODEL_FLAGS=(--tool-call-parser gemma4 --reasoning-parser gemma4
+      --chat-template configs/gemma4_chat_template.jinja --limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}') ;;
+  *) echo "no serving flags for $MODEL; add them here"; exit 2 ;;
+esac
 PORT=8000
 LOG="results/vllm.log"
 mkdir -p results
@@ -60,15 +77,14 @@ else
   # --enable-prefix-caching  the branches share step 1 and the prompt (on by default in vLLM V1; kept explicit).
   # --enable-prompt-tokens-details  report cache hits as usage.prompt_tokens_details.cached_tokens; without
   #                        it `cached` is always 0. Cost counts cached tokens as input either way.
-  # --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3
-  #                        the parsers the vLLM recipe for Qwen3.5-9B gives (needs vLLM >= 0.17.0).
+  # --enable-auto-tool-choice  the model decides when to call a tool; MODEL_FLAGS above says how to read the call.
   # --default-chat-template-kwargs   thinking off by default, as in the configs (requests also send it).
   # If startup fails with "assert num_cache_lines >= batch", lower --max-cudagraph-capture-size (recipe note).
   # --max-num-seqs 128     more than the configs' concurrency of 64, so requests do not queue on the server.
   # --seed 0               a default; every request also sends its own seed.
   vllm serve "$MODEL" \
     --port "$PORT" --quantization fp8 --max-model-len 32768 --enable-prefix-caching --enable-prompt-tokens-details \
-    --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3 \
+    --enable-auto-tool-choice "${MODEL_FLAGS[@]}" \
     --default-chat-template-kwargs '{"enable_thinking": false}' --max-num-seqs 128 --seed 0 \
     >"$LOG" 2>&1 &
   started_server=$!
@@ -89,7 +105,7 @@ status=0
 case "$STAGE" in
   smoke)
     for bench in workbench musique; do
-      uv run python scripts/smoke.py --config "configs/smoke_$bench.yaml" -n "$N" || status=1
+      uv run python scripts/smoke.py --config "configs/${SMOKE}_$bench.yaml" -n "$N" || status=1
     done ;;
   pilot)
     for bench in workbench musique; do

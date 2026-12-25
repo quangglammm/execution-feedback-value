@@ -101,10 +101,17 @@ def test_sampling_settings_reach_the_server(monkeypatch):
     assert "top_k" not in requests[0]["extra_body"]
 
 
-def test_every_config_uses_the_same_sampling_settings():
+def test_every_config_uses_its_models_own_sampling_settings():
     configs = [yaml.safe_load(p.read_text())["model"] for p in Path("configs").glob("*.yaml")]
-    models = [build_llm(c) for c in configs]
-    assert {(m.temperature, m.top_p, m.top_k, m.presence_penalty) for m in models} == {(0.7, 0.8, 20, 1.5)}
+    used = {}
+    for config in configs:
+        m = build_llm(config)
+        used.setdefault(config["name"], set()).add((m.temperature, m.top_p, m.top_k, m.presence_penalty))
+    assert used == {
+        "Qwen/Qwen3.5-9B": {(0.7, 0.8, 20, 1.5)},
+        "Qwen/Qwen3.5-4B": {(0.7, 0.8, 20, 1.5)},
+        "google/gemma-4-E4B-it": {(1.0, 0.95, 64, 0.0)},
+    }
 
 
 def test_retries_are_counted_and_the_sdk_adds_none_of_its_own(monkeypatch):
