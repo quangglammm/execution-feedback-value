@@ -102,7 +102,9 @@ def test_sampling_settings_reach_the_server(monkeypatch):
 
 
 def test_every_config_uses_its_models_own_sampling_settings():
-    configs = [yaml.safe_load(p.read_text())["model"] for p in Path("configs").glob("*.yaml")]
+    # The LLM router runs no agents. docs/llm-router.md fixes its settings; test_llm_router.py checks them.
+    paths = [p for p in Path("configs").glob("*.yaml") if not p.name.startswith("llm_router_")]
+    configs = [yaml.safe_load(p.read_text())["model"] for p in paths]
     used = {}
     for config in configs:
         m = build_llm(config)

@@ -6,6 +6,7 @@
 #   bash scripts/serve_and_smoke.sh control            # fault-injection run + the positive control built on it
 #   bash scripts/serve_and_smoke.sh h1 [musique]       # the full H1 run (default: workbench), checked but NOT analysed
 #   bash scripts/serve_and_smoke.sh commit_check [4b|9b] # dev-split commit-check run + summary (default: 4b)
+#   bash scripts/serve_and_smoke.sh llm_router [4b|9b] [dev|eval]  # the LLM router's calls (default: 4b dev), NOT analysed
 #
 # Run the stages in this order and send back each tarball.
 #
@@ -49,7 +50,16 @@ case "$STAGE" in
     CC_MODEL="${2:-4b}"
     case "$CC_MODEL" in 4b | 9b) ;; *) echo "unknown commit_check model $CC_MODEL (4b | 9b)"; exit 2 ;; esac
     CONFIG="configs/commit_check_dev_${CC_MODEL}.yaml" ;;
-  *) echo "unknown stage $STAGE (smoke | pilot | control | h1 | commit_check)"; exit 2 ;;
+  llm_router)
+    LR_MODEL="${2:-4b}"
+    LR_STAGE="${3:-dev}"
+    case "$LR_MODEL" in 4b | 9b) ;; *) echo "unknown llm_router model $LR_MODEL (4b | 9b)"; exit 2 ;; esac
+    case "$LR_STAGE" in dev | eval) ;; *) echo "unknown llm_router stage $LR_STAGE (dev | eval)"; exit 2 ;; esac
+    CONFIG="configs/llm_router_${LR_MODEL}.yaml"
+    # The prompt and the config are committed before the evaluation queries are sent (docs/llm-router.md).
+    [ "$LR_STAGE" = dev ] || git diff --quiet HEAD -- "$CONFIG" feedback_value/llm_router ||
+      { echo "commit $CONFIG and feedback_value/llm_router first"; exit 1; } ;;
+  *) echo "unknown stage $STAGE (smoke | pilot | control | h1 | commit_check | llm_router)"; exit 2 ;;
 esac
 # Serve the model the stage's config asks for (a stage's two benchmarks use the same one).
 MODEL="$(sed -n 's/^  name: *\([^ ]*\).*/\1/p' "$CONFIG")"
@@ -151,6 +161,12 @@ case "$STAGE" in
       --pauses "$cc_dir/workbench.pauses.jsonl" \
       --episodes "$cc_dir/workbench.episodes.jsonl" \
       --out "$cc_dir/summary.json" || status=1 ;;
+  llm_router)
+    # A failed call is not recorded, so a second pass makes only the calls that the first one missed.
+    for _ in 1 2; do
+      status=0
+      uv run python -m feedback_value.llm_router.run --config "$CONFIG" --stage "$LR_STAGE" && break || status=1
+    done ;;
 esac
 
 tar czf "results-$(date +%Y%m%d-%H%M%S).tar.gz" results/

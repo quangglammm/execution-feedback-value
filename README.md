@@ -16,9 +16,10 @@ than a router that sees only the query.
 | `feedback_value/h1/` | `run.py` runs H1; `control.py` is its positive control; `analyze.py` analyses it |
 | `feedback_value/whether_which/` | Tests on the H1 runs whether step 1 predicts failure but not the best candidate ([how to run it](docs/whether-or-which.md)) |
 | `feedback_value/new_templates/` | H1 again with whole task templates held out ([reading rules](docs/h1-new-templates.md)) |
+| `feedback_value/llm_router/` | Does step 1 help when a language model reads it? Asks a model about the saved first steps, with its own control ([rules](docs/llm-router.md)) |
 | `scripts/` | Smoke test, pilot report, run check, freeze check, H1 sensitivity, MuSiQue check and download, the GPU-box script |
 | `scripts/gpu/` | Set up a rented GPU pod; run a command there, upload the results and stop the pod |
-| `configs/` | One YAML per run (`h1_*`, `pilot_*`, `smoke_*`) |
+| `configs/` | One YAML per run (`h1_*`, `pilot_*`, `smoke_*`, `llm_router_*`) |
 | `docs/PLAN.md` | Plan for the whole paper (H1 to H4), milestones and done-criteria |
 | `docs/preregistration.md` | What is frozen before the evaluation queries are run |
 | `docs/pilots.md`, `docs/control.md` | What the pilots and the positive control showed |
