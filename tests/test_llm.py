@@ -111,6 +111,7 @@ def test_every_config_uses_its_models_own_sampling_settings():
         "Qwen/Qwen3.5-9B": {(0.7, 0.8, 20, 1.5)},
         "Qwen/Qwen3.5-4B": {(0.7, 0.8, 20, 1.5)},
         "google/gemma-4-E4B-it": {(1.0, 0.95, 64, 0.0)},
+        "mistralai/Ministral-3-8B-Instruct-2512": {(0.15, 1.0, None, 0.0)},
     }
 
 

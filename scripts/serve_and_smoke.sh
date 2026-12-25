@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# On the rented GPU box: serve the stage's model (Qwen3.5 or Gemma 4) with vLLM, run one stage of M0, tar results/.
+# On the rented GPU box: serve the stage's model (Qwen3.5, Gemma 4 or Ministral 3) with vLLM, run one stage of M0, tar results/.
 #
-#   bash scripts/serve_and_smoke.sh smoke [N] [gemma]  # smoke test, N queries per benchmark (default 10; default model: the 4B)
-#   bash scripts/serve_and_smoke.sh pilot [4b|gemma]   # M0 pilot on both benchmarks + pilot report (default: the 9B)
+#   bash scripts/serve_and_smoke.sh smoke [N] [gemma|ministral]  # smoke test, N queries per benchmark (default 10; default model: the 4B)
+#   bash scripts/serve_and_smoke.sh pilot [4b|gemma|ministral]   # M0 pilot on both benchmarks + pilot report (default: the 9B)
 #   bash scripts/serve_and_smoke.sh control            # fault-injection run + the positive control built on it
 #   bash scripts/serve_and_smoke.sh h1 [musique]       # the full H1 run (default: workbench), checked but NOT analysed
 #   bash scripts/serve_and_smoke.sh commit_check [4b|9b] # dev-split commit-check run + summary (default: 4b)
@@ -12,7 +12,8 @@
 # Idempotent: reuses a server that is already up, and never kills one it did not start. Needs
 # `uv sync --group workbench --group data`, data/workbench and data/musique (see docs/data.md) and
 # `pip install "vllm>=0.17"` (or the vLLM docker image). Flags follow the vLLM recipe for
-# each model (recipes.vllm.ai/Qwen/Qwen3.5-9B, recipes.vllm.ai/Google/gemma-4-E4B-it), plus FP8 and prefix caching.
+# each model (recipes.vllm.ai/Qwen/Qwen3.5-9B, recipes.vllm.ai/Google/gemma-4-E4B-it,
+# recipes.vllm.ai/mistralai/Ministral-3-8B-Instruct-2512), plus FP8 and prefix caching.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,7 +25,8 @@ case "$STAGE" in
     case "${3:-4b}" in
       4b) SMOKE="smoke" ;;
       gemma) SMOKE="smoke_gemma" ;;
-      *) echo "unknown smoke model $3 (4b | gemma)"; exit 2 ;;
+      ministral) SMOKE="smoke_ministral" ;;
+      *) echo "unknown smoke model $3 (4b | gemma | ministral)"; exit 2 ;;
     esac
     CONFIG="configs/${SMOKE}_workbench.yaml" ;;
   control) CONFIG="configs/h1_workbench_control.yaml" ;;
@@ -33,7 +35,8 @@ case "$STAGE" in
       9b) ;;
       4b) PILOT="pilot_4b" ;;
       gemma) PILOT="pilot_gemma" ;;
-      *) echo "unknown pilot model $2 (9b | 4b | gemma)"; exit 2 ;;
+      ministral) PILOT="pilot_ministral" ;;
+      *) echo "unknown pilot model $2 (9b | 4b | gemma | ministral)"; exit 2 ;;
     esac
     CONFIG="configs/${PILOT}_workbench.yaml" ;;
   h1)
@@ -52,14 +55,20 @@ esac
 MODEL="$(sed -n 's/^  name: *\([^ ]*\).*/\1/p' "$CONFIG")"
 # How each model writes tool calls and thinking: the parsers its vLLM recipe gives.
 case "$MODEL" in
-  Qwen/*) MODEL_FLAGS=(--tool-call-parser qwen3_coder --reasoning-parser qwen3) ;; # needs vLLM >= 0.17.0
+  Qwen/*) MODEL_FLAGS=(--quantization fp8 --tool-call-parser qwen3_coder --reasoning-parser qwen3) ;; # needs vLLM >= 0.17.0
   google/gemma-4-*)
     # Our copy of the model's chat template puts a reply's text before its tool calls (see the top of that file).
     # Text only: images, audio and video off also skips the vision path, which crashed under FP8 in vLLM 0.23 to 0.32.
-    MODEL_FLAGS=(--tool-call-parser gemma4 --reasoning-parser gemma4
+    MODEL_FLAGS=(--quantization fp8 --tool-call-parser gemma4 --reasoning-parser gemma4
       --chat-template configs/gemma4_chat_template.jinja --limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}'
       --logits-processors no_thinking:NoThinking)
     export PYTHONPATH="$PWD/scripts/gpu${PYTHONPATH:+:$PYTHONPATH}" ;; # where vLLM finds no_thinking.py
+  mistralai/Ministral-3-*)
+    # Not the recipe's Mistral tokenizer: it refuses tool names with a dot (all of WorkBench's) and our
+    # chat_template_kwargs. The model's own chat template gives the same tokens (docs/ministral-pilot.md). "hf" for
+    # all three formats, because "auto" would pick Mistral's. The weights are already FP8, so no --quantization.
+    MODEL_FLAGS=(--tokenizer-mode hf --config-format hf --load-format hf
+      --tool-call-parser mistral --reasoning-parser mistral --language-model-only) ;;
   *) echo "no serving flags for $MODEL; add them here"; exit 2 ;;
 esac
 PORT=8000
@@ -72,7 +81,7 @@ if curl -sf "http://localhost:$PORT/health" >/dev/null; then
     { echo "the server on :$PORT does not serve $MODEL; stop it first"; exit 1; }
   echo "vLLM already running on :$PORT with $MODEL, reusing it"
 else
-  # --quantization fp8     FP8 weights, as in the paper's setup (needs an H100/L40S/4090-class GPU).
+  # --quantization fp8     (in MODEL_FLAGS) FP8 weights, as in the paper's setup (needs an H100/L40S/4090-class GPU).
   # --max-model-len 32768  prompt + max_tokens must fit. WorkBench's tool specs alone are ~7.4k tokens and
   #                        max_tokens reserves 4096 (8192 for MuSiQue), so 16384 would leave
   #                        under 5k for 12 tool turns.
@@ -85,7 +94,7 @@ else
   # --max-num-seqs 128     more than the configs' concurrency of 64, so requests do not queue on the server.
   # --seed 0               a default; every request also sends its own seed.
   vllm serve "$MODEL" \
-    --port "$PORT" --quantization fp8 --max-model-len 32768 --enable-prefix-caching --enable-prompt-tokens-details \
+    --port "$PORT" --max-model-len 32768 --enable-prefix-caching --enable-prompt-tokens-details \
     --enable-auto-tool-choice "${MODEL_FLAGS[@]}" \
     --default-chat-template-kwargs '{"enable_thinking": false}' --max-num-seqs 128 --seed 0 \
     >"$LOG" 2>&1 &

@@ -106,6 +106,8 @@ def test_the_plugin_blocks_only_the_token_that_opens_a_thought(monkeypatch):
         (["pilot"], "Qwen/Qwen3.5-9B", "qwen3_coder"),
         (["pilot", "4b"], "Qwen/Qwen3.5-4B", "qwen3_coder"),
         (["pilot", "gemma"], "google/gemma-4-E4B-it", "gemma4"),
+        (["smoke", "2", "ministral"], "mistralai/Ministral-3-8B-Instruct-2512", "mistral"),
+        (["pilot", "ministral"], "mistralai/Ministral-3-8B-Instruct-2512", "mistral"),
     ],
 )
 def test_each_stage_serves_its_model_with_its_own_parsers(tmp_path, stage, model, parser):
@@ -130,7 +132,12 @@ def test_each_stage_serves_its_model_with_its_own_parsers(tmp_path, stage, model
     args = (tmp_path / "args").read_text().splitlines()
     assert args[:2] == ["serve", model]
     assert args[args.index("--tool-call-parser") + 1] == parser
-    assert args[args.index("--quantization") + 1] == "fp8"
+    if parser == "mistral":  # FP8 weights already; Mistral's own tokenizer refuses WorkBench's tool names
+        assert "--quantization" not in args
+        for part in ("tokenizer-mode", "config-format", "load-format"):
+            assert args[args.index(f"--{part}") + 1] == "hf"
+    else:
+        assert args[args.index("--quantization") + 1] == "fp8"
     assert ("--chat-template" in args) == (parser == "gemma4")
     assert ("--logits-processors" in args) == (parser == "gemma4")
     if parser == "gemma4":
