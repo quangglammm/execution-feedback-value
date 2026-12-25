@@ -1,6 +1,6 @@
 # Does step 1 help on a new kind of task? H1 with templates held out
 
-Status: **reading rules approved on 2026-12-25, before the run on the H1 records.** Post hoc
+Status: **run on 2026-12-25 (see Results), after the reading rules were approved and committed (`d9c043a`).** Post hoc
 and exploratory: it was planned after H1's result was known, it uses the same records, and it does not change H1's
 verdict. No new model runs.
 
@@ -56,6 +56,40 @@ Always reported with it, without changing the reading:
 - the same analysis with sentence embeddings, without a control.
 
 It is run once with these settings.
+
+## Results (2026-12-25)
+
+**WorkBench: `null_bound`. We found no gain from step 1 on new kinds of task either, for a router of this kind.** The
+router did route: pi_CL fell back in only 10% of the folds. As fixed above, this check misses most gains of 3 points and
+about a quarter of gains of 5 points, so it is not a bound as in H1.
+
+Points, 90% intervals. Files: `results/new_templates/{workbench,musique}{,_sentence}.json`.
+
+| | WorkBench (main) | MuSiQue | WorkBench, sentence | MuSiQue, sentence |
+|---|---|---|---|---|
+| **Delta_info, new templates** | **-1.0 [-2.0, +0.0]** | -0.4 [-1.1, +0.2] | -0.1 [-1.0, +0.8] | -0.2 [-0.8, +0.4] |
+| Step 1 shuffled, mean (p) | -1.6 (0.105) | -0.2 (0.835) | -0.8 (0.065) | -0.4 (0.215) |
+| Delta_info in H1 | -0.4 [-1.2, +0.4] | -1.2 [-2.0, -0.4] | +0.5 [-0.0, +1.0] | -0.6 [-1.3, +0.2] |
+| New minus familiar | -0.6 [-1.4, +0.2] | +0.7 [+0.2, +1.3] | -0.6 [-1.4, +0.2] | +0.4 [-0.1, +0.9] |
+| pi_OL minus the best fixed | -0.6 [-2.4, +1.1] | -2.9 [-4.6, -1.4] | -1.9 [-3.8, -0.2] | -2.4 [-4.1, -0.9] |
+| pi_CL minus the best fixed | -1.5 [-3.3, +0.2] | -3.4 [-5.2, -1.6] | -2.0 [-3.9, -0.1] | -2.6 [-4.4, -1.0] |
+| Accuracy pi_OL / pi_CL | 54.5 / 53.6 | 42.7 / 42.3 | 53.2 / 53.1 | 43.2 / 43.0 |
+| Fallback pi_OL / pi_CL | 6% / 10% | 32% / 58% | 12% / 12% | 28% / 34% |
+| Same candidate picked | 54% | 58% | 59% | 51% |
+| Verdict | null_bound | inconclusive | inconclusive | inconclusive |
+
+pi_CL stayed within B* in all four. The last three end as inconclusive because they have no control, not because their
+intervals are wide: all four are inside +-3 points.
+
+- **Step 1 is not worth more on new kinds of task than on familiar ones.** On WorkBench the difference leans the other way
+  and is not clear. On MuSiQue it is above 0, but only because step 1 does less harm there: Delta_info itself is not
+  above 0, and pi_CL fell back in 58% of the folds.
+- **Routing from the query does not clearly carry over either.** On new templates pi_OL is no longer above the best fixed
+  candidate (WorkBench: 54.5 against 55.1; in H1 it had 57.0). That candidate is allowed to spend more than B*, though:
+  `debate` 115k tokens against 93k, and on MuSiQue `random_dag` 35k against 28k.
+- **On WorkBench the real step 1 did a little better than a shuffled one** (p = 0.105 and 0.065). Neither passes, so we
+  claim nothing from it. It would fit a step 1 that carries a little information, worth less than what the extra features
+  cost the router.
 
 ## Control
 
