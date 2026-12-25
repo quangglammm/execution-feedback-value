@@ -9,7 +9,8 @@ from pathlib import Path
 
 from feedback_value.records import Tokens
 
-SCHEMA = 2
+# 2: reviewer sees write-tool docs, undo note in the prompt. 3: those docs name JSON keys, no Python examples.
+SCHEMA = 3
 BRANCHES = ("A", "B", "C", "D")
 
 

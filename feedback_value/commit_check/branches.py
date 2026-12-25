@@ -260,11 +260,18 @@ def rebuild_pause(query: Query, env: Env, record: PauseRecord, *, max_tool_chars
 # ------------------------------------------------------------------ the four branches
 
 
+def _strip_python_examples(desc: str) -> str:
+    """Drop NumPy-style Examples sections whose positional `>>>` calls mislead JSON tool review."""
+    m = re.search(r"\n\s*Examples\s*\n\s*-+\s*\n", desc)
+    return desc[: m.start()].rstrip() if m else desc.strip()
+
+
 def format_write_tool_docs(env: Env, held_reply: Reply) -> str:
-    """Format parameter docs for the hidden write tool(s) called in `held_reply`.
+    """Format JSON-key parameter docs for hidden write tool(s) called in `held_reply`.
 
     Read-only verifiers do not receive write tools in their callable `tools` list, so without these
-    reference docs they hallucinate that valid write tools or enum parameters do not exist.
+    reference docs they hallucinate that valid write tools or enum parameters do not exist. Avoid
+    Python positional signatures and `>>>` examples, which conflict with JSON-rendered tool calls.
     """
     ro_names = {s["function"]["name"] for s in env.tool_specs(read_only=True)}
     all_specs = {s["function"]["name"]: s["function"] for s in env.tool_specs(read_only=False)}
@@ -278,14 +285,19 @@ def format_write_tool_docs(env: Env, held_reply: Reply) -> str:
     blocks: list[str] = []
     for name in seen:
         fn = all_specs[name]
-        props = (fn.get("parameters") or {}).get("properties") or {}
-        sig = f"{name}({', '.join(props)})"
-        desc = (fn.get("description") or "").strip()
-        blocks.append(f"Tool: {sig}\n{desc}" if desc else f"Tool: {sig}")
+        params = fn.get("parameters") or {}
+        props = params.get("properties") or {}
+        required = set(params.get("required") or [])
+        keys = ", ".join(f'"{k}"' + (" (required)" if k in required else "") for k in props)
+        desc = _strip_python_examples(fn.get("description") or "")
+        head = f"Tool: {name}\nJSON argument keys: {{{keys}}}"
+        blocks.append(f"{head}\n{desc}" if desc else head)
     header = (
         "Reference documentation for the write tool(s) called below "
         "(the acting agent has all write tools listed in your system instructions; "
-        "they are omitted from your callable tool list only because you are read-only):"
+        "they are omitted from your callable tool list only because you are read-only; "
+        "tool calls below are shown as `tool_name({json_arguments})`, which is the normal JSON "
+        "tool-call format, not a single dictionary argument):"
     )
     return header + "\n\n" + "\n\n".join(blocks)
 

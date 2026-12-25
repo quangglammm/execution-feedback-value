@@ -160,9 +160,11 @@ def test_pass_reuses_branch_a_and_keeps_verifier_wording_symmetric(tmp_path):
     assert sum("this change has not been made yet" in p for p in prompts) == 1
     assert sum("this change has been made" in p for p in prompts) == 1
     for p in prompts:
-        assert "Tool: write(key, value)" in p
+        assert "Tool: write\n" in p
+        assert 'JSON argument keys: {"key"' in p
+        assert "Tool: write(" not in p
         assert "Write a key." in p
-        assert "Tool: read(" not in p
+        assert "Tool: read" not in p
         assert UNDO_TOOL_NAME not in p
     # Reference docs block is identical between B and C
     assert prompts[0].split("Action to review")[0] == prompts[1].split("Action to review")[0]
@@ -174,11 +176,22 @@ def test_pass_reuses_branch_a_and_keeps_verifier_wording_symmetric(tmp_path):
         assert UNDO_TOOL_NAME not in names
 
 
-def test_format_write_tool_docs_deduplicates_and_excludes_read_and_undo():
+def test_format_write_tool_docs_deduplicates_strips_examples_and_uses_json_keys():
     from feedback_value.records import Tokens
     from feedback_value.runtime.llm import Reply, ToolCall
 
-    env = UndoableEnv(FakeEnv(), undo_enabled=False)
+    class DocEnv(FakeEnv):
+        def tool_specs(self, read_only: bool = False) -> list[dict]:
+            specs = copy.deepcopy(super().tool_specs(read_only))
+            for s in specs:
+                if s["function"]["name"] == "write":
+                    s["function"]["description"] = (
+                        "Write a key.\n\n    Examples\n    --------\n    >>> write('a', '1')\n"
+                    )
+                    s["function"]["parameters"]["required"] = ["key"]
+            return specs
+
+    env = UndoableEnv(DocEnv(), undo_enabled=False)
     held = Reply(
         text="",
         tool_calls=[
@@ -189,9 +202,12 @@ def test_format_write_tool_docs_deduplicates_and_excludes_read_and_undo():
         tokens=Tokens(),
     )
     docs = format_write_tool_docs(env, held)
-    assert docs.count("Tool: write(key, value)") == 1
+    assert docs.count("Tool: write\n") == 1
+    assert 'JSON argument keys: {"key" (required), "value"}' in docs
     assert "Write a key." in docs
-    assert "Tool: read(" not in docs
+    assert "Tool: write(" not in docs
+    assert ">>> write(" not in docs
+    assert "Tool: read" not in docs
     assert UNDO_TOOL_NAME not in docs
 
 
