@@ -122,7 +122,8 @@ points. It is a near miss with a wide interval, not evidence that there is no ef
   A in any, and is below it for the 9B in dev-2.
 - **Undo recovers part of the loss,** and passed the 20% use threshold for both models. In dev-2 the 9B's C with undo
   is level with A with undo (-0.5 [-2.2, +1.0]); for the 4B undo closes about a third of B - C. Dev-2 added the undo
-  note to the prompt, so this is the effect of the tool and the note together.
+  note to the prompt, so this is the effect of the tool and the note together. For the 9B the effect is not established:
+  it falls to +1.9 [-0.4, +4.9] once the prompt artifact in the next point is removed. The 4B's stays at +5.2.
 - **Why the reviewer documentation raised the 9B's false alarms overall (forensics, 2026-12-25).**
   `format_write_tool_docs()` printed Python-style positional signatures and `>>>` examples (`email.send_email(recipient, subject, body)`)
   directly above the JSON-object tool call rendered in the prompt (`email.send_email({"recipient": ...})`). That mismatch
@@ -133,9 +134,10 @@ points. It is a near miss with a wide interval, not evidence that there is no ef
   Crucially, this artifact **biased 9B's `B - C` upward, not downward**: in B the unexecuted call was simply retried cleanly
   (`0/44` `A=right → B=wrong` losses; all 12 of 9B's `A > B` losses were genuine non-dict false alarms), whereas in C the
   already-executed call was duplicated or broken (`7/11` `A=right → C=wrong` losses), producing **7 of 9B's 12** B-over-C
-  wins (and **7 of 12** `C_undo` wins). Excluding `C_dict` episodes leaves 9B at `5` B wins vs. `8` C wins (`B - C < 0`),
-  strengthening the decision to keep H1 as the main claim. On 4B the artifact was minor (`20/76` B FAs, `4/56` C FAs; only
-  `2` of 45 B-over-C wins and `0` of 19 `C_undo` wins involved `C_dict`). If commit-check is ever run on a fresh eval slice,
-  `format_write_tool_docs()` should use JSON-object parameter docs rather than Python positional signatures/`>>>` examples.
+  wins (and **7 of 12** `C_undo` wins). Replacing the dict-syntax rejections by A's result, as if those reviews had
+  passed, gives 9B `B - C` = -1.4 [-3.9, +1.4]: no clear sign, and further from the 2-point threshold, which supports the
+  decision to keep H1 as the main claim. On 4B the artifact was minor (`20/76` B FAs, `4/56` C FAs; only
+  `2` of 45 B-over-C wins and `0` of 19 `C_undo` wins involved `C_dict`). `format_write_tool_docs()` now names JSON argument keys
+  and drops the Python examples (records schema 3). No model has been run with it; use it only on a fresh eval slice.
 - **No more reviewer changes judged on these 60 queries.** They have now been used twice, and another try could pass 2
   points by chance.
