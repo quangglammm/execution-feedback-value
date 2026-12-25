@@ -1,6 +1,6 @@
 # Smoke test and pilot for the replication model, Ministral 3 8B
 
-Status: **the rules and the temperature below were fixed on 2026-12-25, before the first run. Nothing has been run yet.**
+Status: **the rules and the temperature below were fixed on 2026-12-25, before the first run. The first smoke test passed the same day (below); the pilot has not been run.**
 Gemma 4 E4B, the first choice, failed its last smoke test ([gemma-pilot.md](gemma-pilot.md)), so the fallback that
 [PLAN.md](PLAN.md) named on 2026-12-20 takes its place. This comes before the replication's pre-registration. It
 uses dev queries only and says nothing about H1.
@@ -50,7 +50,27 @@ Checked offline on 2026-12-25, on real conversations from the third Gemma smoke 
 - Mistral's code refused 607 of 2,033 prompts, each time because of a dot in a tool name.
 - With the dots replaced, the template gave exactly the same tokens as Mistral's code on all 1,017 prompts compared.
 
-The tool descriptions in this check were short stand-ins, not WorkBench's own. Nothing has been tried on a GPU yet.
+The tool descriptions in this check were short stand-ins, not WorkBench's own. The smoke test then
+ran with the real ones.
+
+## The smoke test (2026-12-25, `smoke-ministral-1`, commit `f2ab8ca`, 10 queries per benchmark)
+
+Every check passed on both benchmarks. `alone` is compared with Qwen3.5-4B's smoke test on the same queries, without the
+episodes that had an injected error.
+
+| | WorkBench | MuSiQue |
+|---|---|---|
+| Thinking, share of the output | 0% | 0% |
+| Calls cut off | 1 of 1,359 | 0 of 1,876 |
+| Copied answers | not checked | 0 of 160 |
+| `alone` correct, Ministral / Qwen 4B | 6 of 17 / 6 of 17 | 4 of 20 / 5 of 20 |
+| `sc`: all three samples took the same steps, Ministral / Qwen 4B | 14 of 20 / 11 of 20 | 6 of 20 / 2 of 20 |
+
+From the transcripts: no special tokens in any text and no empty replies. "Unknown tool" errors are as common as with
+Qwen; they come mostly from read-only helpers that try to write. Ministral sometimes shortens
+`company_directory.find_email_address` to `company_directory` (13 calls, 12 of them on one query); this is the model, not
+the serving. The two parts took 585 and 549 seconds, against 290 and 253 for Qwen's 4B, for about the same number of
+output tokens on WorkBench and fewer on MuSiQue: the server itself is slower with this model.
 
 ## Run it
 
