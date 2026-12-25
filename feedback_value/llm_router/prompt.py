@@ -60,6 +60,8 @@ QUESTION = {
 }
 
 _ANSWER = re.compile(r"^[^\w\n]*answer[^\w\n]*([1-8])[^\w\n]*$", re.IGNORECASE | re.MULTILINE)
+# The model often puts it straight after its last sentence. Then the colon is required and nothing may follow.
+_ANSWER_AT_END = re.compile(r"\banswer[^\w\n]*:[^\w\n]*([1-8])\W*$", re.IGNORECASE)
 
 
 def first_step(record: Step1Record) -> str:
@@ -82,8 +84,9 @@ def build_messages(record: Step1Record, *, ask: str, sees_step1: bool, preamble:
 
 
 def parse_answer(text: str) -> int | None:
-    """The candidate's index from the last line of the form "Answer: <number>", or None if there is none."""
-    found = _ANSWER.findall(text)
+    """The candidate's index from the "Answer: <number>" that ends the reply, or else from the last line of
+    that form. None if there is neither."""
+    found = _ANSWER_AT_END.findall(text) or _ANSWER.findall(text)
     return int(found[-1]) - 1 if found else None
 
 

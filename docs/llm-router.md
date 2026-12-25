@@ -109,6 +109,16 @@ answer line in only 64.5% (MuSiQue) and 50.8% (WorkBench) of the replies, always
   step 1 its one-token answer was option 1 for every dev query, and 137 of its 160 explanations spoke of overhead,
   efficiency, cost or delay, although the question is about correctness. A null would then only have shown that it prefers cheap options.
 
+**A change in how written answers are read, 2026-12-25,** after 640 dev calls with the second wording (hash `c99d35bd801ffb38`),
+again without looking at accuracy and before any evaluation query was sent. That wording passed every check except the last:
+85.0% (MuSiQue) and 89.2% (WorkBench) of the "write first" replies ended in a valid answer line. The other 43 also ended
+in "Answer: <number>", but straight after the last sentence. Counting them as `alone` would misread a clear answer, so an
+"Answer: <number>" that ends the reply now counts there too. All 640 written replies of the two rounds can then be read, and
+the second wording is kept. This changes a rule, not the wording, and does not touch the one-token scores, which decide.
+
+The sentence about speed and cost worked only in part. Explanations that spoke of overhead, efficiency, cost or delay went from
+215 to 186 of 320, and stayed at 79 of 100 on MuSiQue without step 1.
+
 ## Tokens
 
 - Each router pays for its own call, input and output, on top of the episode. The call goes through the `Ledger`.
@@ -177,8 +187,8 @@ In no case do we write that a language model cannot use step 1: this is one 4B m
 - **The model's first choice, without training:** the number with the highest score, from the same calls.
 - **Write first, then choose:** the model explains in up to three sentences and then answers, with no training. This is closest to
   how people build such routers. One reply per query at temperature 0, with no presence penalty, because a penalty would
-  count against repeating the option it has just argued for. `max_tokens` is 256, as a guard. Only the last line of the
-  form "Answer: <number>" counts. A reply without one counts as `alone`, and we report how many there were.
+  count against repeating the option it has just argued for. `max_tokens` is 256, as a guard. What counts is an
+  "Answer: <number>" that ends the reply, or else the last line of that form. A reply without either counts as `alone`, and we report how many there were.
 - For the two untrained routers above, B* is not enforced, so step 1 could seem to help only by moving the model towards teams that
   are better on average. We therefore also report **skill**: accuracy minus what the same mix of candidates would give if
   dealt out to queries at random. A gain in accuracy without a gain in skill does not count as using step 1. Its interval comes from the
