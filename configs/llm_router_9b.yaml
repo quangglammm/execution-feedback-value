@@ -10,7 +10,7 @@ model:
   concurrency: 64
 
 # The hash in configs/llm_router_4b.yaml: the 9B gets the final prompt, and is left out if it fails the dev checks with it.
-prompt_hash: null
+prompt_hash: "c99d35bd801ffb38"
 
 write_first: false               # one-token scores only
 write_max_tokens: 256            # a runaway guard for those replies
