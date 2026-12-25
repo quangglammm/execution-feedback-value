@@ -19,7 +19,8 @@ ROLE = (
     "You assign work to AI agents. All roles use the same model. One agent has already taken the first step "
     "of the task below; the step itself may or may not be shown to you. Every option continues from that "
     "first step, and every role can see it. Every role can look things up; only whoever finishes the task "
-    "can change anything. Choose who should finish the task."
+    "can change anything. Choose who should finish the task. Judge only how likely each option is to give a "
+    "correct result, not its speed or cost."
 )
 
 # What each candidate does (runtime/continuations.py), with nothing about its accuracy or cost.
@@ -48,10 +49,13 @@ OPTIONS = {
 assert tuple(OPTIONS) == CANDIDATES  # option 1 is the first candidate, and so on
 
 QUESTION = {
-    "score": ("Which option is most likely to complete this task correctly? Answer with one number, 1 to 8."),
+    "score": (
+        "Which option is most likely to complete this task correctly? "
+        "Answer with a single digit from 1 to 8 and nothing else."
+    ),
     "write": (
         "Which option is most likely to complete this task correctly? Explain in at most three sentences. "
-        'Then end with one line of the form "Answer: <number>", with a number from 1 to 8.'
+        'Then, on its own final line, write only "Answer: <number>", with a number from 1 to 8.'
     ),
 }
 

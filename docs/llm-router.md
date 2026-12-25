@@ -53,7 +53,8 @@ System message, the same for both routers (WorkBench puts the date line that its
     You assign work to AI agents. All roles use the same model. One agent has already taken the first step of
     the task below; the step itself may or may not be shown to you. Every option continues from that first
     step, and every role can see it. Every role can look things up; only whoever finishes the task can change
-    anything. Choose who should finish the task.
+    anything. Choose who should finish the task. Judge only how likely each option is to give a correct
+    result, not its speed or cost.
     1. The agent continues and finishes the task directly, with no other agents.
     2. Three copies of the agent continue separately, and the most common result is kept.
     3. A planner writes a plan for the remaining work, and the agent carries it out.
@@ -76,12 +77,13 @@ User message. Only the router with step 1 gets the middle part:
     Tool call: {tool name}({arguments})
     Tool result: {result}
 
-    Which option is most likely to complete this task correctly? Answer with one number, 1 to 8.
+    Which option is most likely to complete this task correctly? Answer with a single digit
+    from 1 to 8 and nothing else.
 
 In "write first, then choose" (below), the last line is instead:
 
-    Which option is most likely to complete this task correctly? Explain in at most three sentences. Then end
-    with one line of the form "Answer: <number>", with a number from 1 to 8.
+    Which option is most likely to complete this task correctly? Explain in at most three sentences. Then,
+    on its own final line, write only "Answer: <number>", with a number from 1 to 8.
 
 - The options say what each candidate does. They say nothing about its accuracy or cost.
 - They are numbered, because the model could start a sentence with "A planner" and seem to have picked option A.
@@ -96,6 +98,16 @@ model may write five tokens, to see whether it stops after the number. The promp
 - at least 95% of the "write first" replies end in a valid answer line.
 
 The wording may be changed at most twice. If it still fails, we stop and decide again.
+
+**First change, 2026-12-25,** after 640 dev calls with the first wording (hash `76cb68a031d82294`) and without looking at accuracy.
+It failed two checks: 7 or 8 was missing from the likely tokens in 15.8% of the WorkBench calls, and "write first" ended in a valid
+answer line in only 64.5% (MuSiQue) and 50.8% (WorkBench) of the replies, always because the answer was not on a line of its own.
+
+- Both questions now ask for their format more strictly.
+- The system message now ends with "Judge only how likely each option is to give a correct result, not its speed or cost."
+  This changes what the model weighs, not only the format, and we added it after seeing its choices and explanations. Without
+  step 1 its one-token answer was option 1 for every dev query, and 137 of its 160 explanations spoke of overhead,
+  efficiency, cost or delay, although the question is about correctness. A null would then only have shown that it prefers cheap options.
 
 ## Tokens
 
