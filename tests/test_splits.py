@@ -16,10 +16,12 @@ SIZES = {"workbench": {"dev": 60, "control": 100, "eval": 530}, "musique": {"dev
 USED_BY = {
     "pilot_workbench": "workbench_dev",
     "pilot_4b_workbench": "workbench_dev",
+    "pilot_gemma_workbench": "workbench_dev",
     "h1_workbench_control": "workbench_control",
     "h1_workbench": "workbench_eval",
     "pilot_musique": "musique_dev",
     "pilot_4b_musique": "musique_dev",
+    "pilot_gemma_musique": "musique_dev",
     "h1_musique": "musique_eval",
 }
 
@@ -55,6 +57,25 @@ def test_the_4b_pilot_differs_only_in_the_model_and_where_it_writes(benchmark):
     assert big == small
 
 
+@pytest.mark.parametrize("benchmark", SIZES)
+def test_the_gemma_pilot_differs_only_in_the_model_its_sampling_and_where_it_writes(benchmark):
+    qwen = yaml.safe_load(Path(f"configs/pilot_4b_{benchmark}.yaml").read_text())
+    gemma = yaml.safe_load(Path(f"configs/pilot_gemma_{benchmark}.yaml").read_text())
+    own = {
+        "name": "google/gemma-4-E4B-it",
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64,
+        "presence_penalty": 0.0,
+    }
+    assert {key: gemma["model"].pop(key) for key in own} == own
+    for key in own:
+        qwen["model"].pop(key)
+    files_qwen, files_gemma = ({p for p in cfg.pop("output").values() if p} for cfg in (qwen, gemma))
+    assert len(files_qwen) == len(files_gemma) and not files_qwen & files_gemma
+    assert qwen == gemma
+
+
 @pytest.mark.parametrize(
     "config, pilot",
     {
@@ -63,6 +84,8 @@ def test_the_4b_pilot_differs_only_in_the_model_and_where_it_writes(benchmark):
         "smoke_workbench": "pilot_4b_workbench",
         "h1_musique": "pilot_4b_musique",
         "smoke_musique": "pilot_4b_musique",
+        "smoke_gemma_workbench": "pilot_gemma_workbench",
+        "smoke_gemma_musique": "pilot_gemma_musique",
     }.items(),
 )
 def test_every_run_uses_the_model_and_settings_that_were_piloted(config, pilot):
