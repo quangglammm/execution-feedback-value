@@ -56,6 +56,47 @@ def test_real_variance_leaves_out_seed_noise_and_fixed_differences(monkeypatch):
         assert abs(real_variance(outcomes, part).mean()) < 0.003
 
 
+def template_runs(step1_reveals: str):
+    """200 queries in 40 templates. Step 1 names the template (which sets the accuracy) or a real error."""
+    step1, episodes = synthetic.make_runs(n_queries=200, seed=3)
+    rng = np.random.default_rng(0)
+    easy = rng.permutation(np.arange(40) % 2 == 0)
+    rate = {}
+    for q, r in enumerate(step1):
+        template = q % 40
+        r.group = f"template {template}"
+        r.query = "the same words every time"
+        if step1_reveals == "template":
+            r.observation, r.flags = f"code{template}", {}
+            rate[r.query_id] = 0.9 if easy[template] else 0.2
+        else:
+            rate[r.query_id] = 0.2 if r.flags["tool_error"] else 0.9
+    for e in episodes:
+        e.correct = bool(rng.random() < rate[e.query_id])
+    return build_outcomes(step1, episodes)
+
+
+def whether_added(outcomes, templates):
+    return analyze(outcomes, FAST, templates=templates)["step1_adds"]["full"]["whether"]
+
+
+def test_template_checks_expose_a_step_1_that_only_names_the_template():
+    outcomes = template_runs("template")
+    assert whether_added(outcomes, "shared")["ci90"][0] > 0.4  # looks like a strong signal
+    assert abs(whether_added(outcomes, "known")["point"]) < 0.1
+    assert whether_added(outcomes, "held_out")["point"] < 0.1
+
+
+@pytest.mark.parametrize("templates", ["shared", "known", "held_out"])
+def test_template_checks_keep_a_real_signal(templates):
+    assert whether_added(template_runs("error"), templates)["ci90"][0] > 0.5
+
+
+def test_unknown_template_setting_is_refused():
+    with pytest.raises(ValueError, match="templates"):
+        analyze(template_runs("error"), FAST, templates="other")
+
+
 def ci(lo, hi=1.0):
     return {"point": (lo + hi) / 2, "ci90": [lo, hi]}
 

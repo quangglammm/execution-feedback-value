@@ -69,6 +69,8 @@ So a routing signal of 5 points would be seen if it were this clear. Real signal
           --out results/whether_which_$b.json
     done
 
+Add `--templates known` or `--templates held_out` for the template checks below.
+
 ## Results (2026-12-25)
 
 Run on the frozen H1 branch-arm records (`results/whether_which_{workbench,musique}{,_router,_sentence}.json`).
@@ -101,11 +103,52 @@ MuSiQue *whether* `37.7 pts`, *which* `12.6 pts` (lower bound `11.6`).
 
 Per the pre-specified rule above, we **do not** claim *"whether, not which"* holds in general across both benchmarks:
 
-- **WorkBench** cleanly gives **`whether, not which`** across all three variants (step 1 adds `12.2%–17.0%` of real
+- **WorkBench** gives **`whether, not which`** across all three variants (step 1 adds `12.2%–17.0%` of real
   *whether* variance, lifting success AUC from `0.710 → 0.757` / `0.684 → 0.761`, while *which* stays near zero with
-  upper 90% bound `+2.8%` to `+3.8%`).
+  upper 90% bound `+0.6%` to `+3.8%`). **Most of that gain is step 1 giving the task template away** (next section), so
+  we do not write that step 1 strongly predicts failure.
 - **MuSiQue** gives **`neither is clearly predicted`** across all three variants: observable step-1 features add no
   clear out-of-fold lift to *whether* beyond the query (`+1.5% [-0.8, +3.7]` in primary, `-0.0%` with sentence
   embeddings) and actively hurt *which* (`-1.2% [-2.0, -0.4]` in ridge; `-25.3% [-30.2, -21.4]` in H1's logistic router).
   Earlier MuSiQue difficulty shifts (`assessment-2026-12-22.md`) were driven largely by oracle `step1_gold_hits`, which
   is not observable at runtime.
+
+## Template checks (added after the results, 2026-12-25)
+
+**Post hoc:** these checks were chosen after seeing the results above. They do not change the pre-specified reading,
+only what we may conclude from it.
+
+WorkBench's 530 queries come from 69 templates. H1's folds keep a query together but not its template, so nearly every
+test query has siblings in the training part. Step 1 can then look useful only because it shows which template the
+query belongs to. Two checks, with the same 10 splits and 2,000 draws:
+
+- `known`: H1's folds, but the query and the query plus step 1 are both also told the template. What step 1 still adds
+  is about this run, not about the kind of task.
+- `held_out`: whole templates are left out, also when the ridge penalty is chosen. This is the case of a new kind of task.
+
+What step 1 (`full`) adds, 90% intervals:
+
+| Benchmark | Templates | Variant | *whether* | *which* | AUC, query → + step 1 | Reading |
+|---|---|---|---:|---:|---:|---|
+| **WorkBench** | `known` | ridge, hashing | `+2.1% [-0.8, +5.4]` | `+3.4% [+1.4, +5.3]` | `0.785 → 0.793` | which, not whether |
+| | | router, hashing | `+3.9% [+0.7, +7.6]` | `-2.5% [-5.7, +0.4]` | `0.785 → 0.797` | whether, not which |
+| | | ridge, sentence | `+6.4% [+2.4, +10.8]` | `+2.7% [+1.1, +4.2]` | `0.775 → 0.796` | unclear |
+| | `held_out` | ridge, hashing | `+5.6% [+0.3, +10.7]` | `-1.3% [-4.3, +1.5]` | `0.524 → 0.586` | whether, not which |
+| | | router, hashing | `+9.7% [+0.0, +19.6]` | `-14.9% [-22.4, -8.6]` | `0.533 → 0.598` | whether, not which |
+| | | ridge, sentence | `+0.9% [-4.9, +6.4]` | `-2.0% [-4.7, +0.3]` | `0.563 → 0.589` | neither is clearly predicted |
+| **MuSiQue** | `known` | ridge, hashing | `-5.4% [-7.7, -3.3]` | `-1.3% [-2.5, -0.0]` | `0.751 → 0.730` | neither is clearly predicted |
+| | | router, hashing | `-4.8% [-7.3, -2.4]` | `-19.7% [-23.7, -16.3]` | `0.752 → 0.734` | neither is clearly predicted |
+| | | ridge, sentence | `-2.8% [-5.3, -0.1]` | `+0.1% [-0.6, +0.9]` | `0.753 → 0.745` | neither is clearly predicted |
+| | `held_out` | ridge, hashing | `+0.8% [-0.4, +1.9]` | `-0.1% [-0.4, +0.2]` | `0.508 → 0.528` | neither is clearly predicted |
+| | | router, hashing | `-7.1% [-11.5, -2.9]` | `-29.6% [-34.7, -25.1]` | `0.540 → 0.542` | neither is clearly predicted |
+| | | ridge, sentence | `-0.4% [-1.7, +0.9]` | `-0.2% [-0.5, +0.1]` | `0.563 → 0.563` | neither is clearly predicted |
+
+- **WorkBench: the gain on *whether* shrinks from `12–17%` to `2–6%` once the template is known.** Step 1 says a little
+  about this run beyond the kind of task. On new templates the gain is small and depends on the variant, and success is
+  only weakly predictable at all (AUC about `0.59`).
+- **WorkBench: the reading itself is not stable.** With the template known, the three variants give three readings. The
+  small positive *which* appears in two of them and not with H1's own router, so it is not evidence of a routing signal.
+- **MuSiQue: no change.** All six give `neither is clearly predicted`.
+
+**What we may write:** on WorkBench, step 1 improves the prediction of success when tasks repeat known templates, mostly
+by identifying the template, and we found no stable signal about which candidate to pick. On MuSiQue we found neither.
