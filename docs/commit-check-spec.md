@@ -1,6 +1,7 @@
 # Spec: is a check worth more before a change than after it?
 
-Status: **built and run twice on the dev split; kept as a secondary analysis (decided 2026-12-24, see the end).**
+Status: **built and run twice on the dev split; kept as a secondary analysis (decided 2026-12-24, see the end and
+[assessment-2026-12-24.md](assessment-2026-12-24.md)).**
 A dev-split test that decides whether this becomes the paper's main question. It changes neither `docs/PLAN.md` nor H1.
 
 **Question.** When an agent is about to change something, is the same review worth more just before the change
@@ -122,7 +123,19 @@ points. It is a near miss with a wide interval, not evidence that there is no ef
 - **Undo recovers part of the loss,** and passed the 20% use threshold for both models. In dev-2 the 9B's C with undo
   is level with A with undo (-0.5 [-2.2, +1.0]); for the 4B undo closes about a third of B - C. Dev-2 added the undo
   note to the prompt, so this is the effect of the tool and the note together.
-- **The reviewer documentation did not lower the 9B's false alarms overall.** In B they fell on analytics (20 of 24 to
-  14 of 28) and rose in the other five domains. The cause has not been looked into.
+- **Why the reviewer documentation raised the 9B's false alarms overall (forensics, 2026-12-25).**
+  `format_write_tool_docs()` printed Python-style positional signatures and `>>>` examples (`email.send_email(recipient, subject, body)`)
+  directly above the JSON-object tool call rendered in the prompt (`email.send_email({"recipient": ...})`). That mismatch
+  triggered a new hallucination class—"expects separate parameters, not a dictionary object"—accounting for **44 of 72**
+  (61%) of 9B's Branch B false alarms (and 11 of 22 wrong-write rejections) and **11 of 32** (34%) of 9B's Branch C false
+  alarms (`0` in dev-1). Excluding those, non-dict false alarms on 9B actually **fell** in B (`42` in dev-1 to `28` in dev-2:
+  `analytics` 20→11, `email` 11→5, `project_management` 2→0, `calendar` 7→9, `crm` 2→3) and stayed flat in C (`18`→`21`).
+  Crucially, this artifact **biased 9B's `B - C` upward, not downward**: in B the unexecuted call was simply retried cleanly
+  (`0/44` `A=right → B=wrong` losses; all 12 of 9B's `A > B` losses were genuine non-dict false alarms), whereas in C the
+  already-executed call was duplicated or broken (`7/11` `A=right → C=wrong` losses), producing **7 of 9B's 12** B-over-C
+  wins (and **7 of 12** `C_undo` wins). Excluding `C_dict` episodes leaves 9B at `5` B wins vs. `8` C wins (`B - C < 0`),
+  strengthening the decision to keep H1 as the main claim. On 4B the artifact was minor (`20/76` B FAs, `4/56` C FAs; only
+  `2` of 45 B-over-C wins and `0` of 19 `C_undo` wins involved `C_dict`). If commit-check is ever run on a fresh eval slice,
+  `format_write_tool_docs()` should use JSON-object parameter docs rather than Python positional signatures/`>>>` examples.
 - **No more reviewer changes judged on these 60 queries.** They have now been used twice, and another try could pass 2
   points by chance.

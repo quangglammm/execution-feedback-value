@@ -1,8 +1,8 @@
 # Does step 1 say whether the agent will fail, or which team would fix it?
 
-Status: **analysis written on 2026-12-24, before it was run on the H1 records.** Exploratory: H1's result was known,
-and [the 2026-12-22 assessment](assessment-2026-12-22.md) had already seen the pattern on MuSiQue. It explains H1; it
-does not change H1's verdict. No new model runs.
+Status: **written on 2026-12-24 and run on the frozen H1 records on 2026-12-25 (see Results below).** Exploratory:
+H1's result was known, and [the 2026-12-22 assessment](assessment-2026-12-22.md) had already seen the pattern on MuSiQue.
+It explains H1; it does not change H1's verdict. No new model runs.
 
 ## Question
 
@@ -68,3 +68,44 @@ So a routing signal of 5 points would be seen if it were this clear. Real signal
           --episodes results/h1-$b-1/h1/$b.episodes.jsonl \
           --out results/whether_which_$b.json
     done
+
+## Results (2026-12-25)
+
+Run on the frozen H1 branch-arm records (`results/whether_which_{workbench,musique}{,_router,_sentence}.json`).
+Real spread between queries: WorkBench *whether* `36.8 pts`, *which* `15.0 pts` (lower bound `13.6`);
+MuSiQue *whether* `37.7 pts`, *which* `12.6 pts` (lower bound `11.6`).
+
+### Primary (`predictor=ridge`, `embedder=hashing`)
+
+| Benchmark | Row | *whether* (90% CI) | *which* (90% CI) | *whether* − *which* (90% CI) | AUC | Reading (`full`) |
+|---|---|---:|---:|---:|---:|---|
+| **WorkBench** | query alone | `+24.0% [+14.4, +33.2]` | `+18.1% [+13.2, +22.7]` | — | `0.710` | |
+| *(530 queries, 69 groups)* | **`+ full`** | **`+12.6% [+7.5, +18.2]`** | **`-0.0% [-3.2, +2.8]`** | **`+12.7% [+7.2, +18.4]`** | **`0.757`** | **`whether, not which`** |
+| | `+ no_obs` | `+7.0% [+2.3, +11.7]` | `+0.5% [-1.8, +2.6]` | `+6.5% [+1.6, +11.5]` | `0.741` | |
+| | `+ uncertainty` | `+7.3% [+2.8, +11.7]` | `-0.6% [-1.6, +0.4]` | `+7.9% [+3.2, +12.4]` | `0.742` | |
+| | `+ query_plus_flags` | `+6.7% [+2.1, +11.5]` | `+1.0% [-0.6, +2.4]` | `+5.8% [+0.6, +11.0]` | `0.738` | |
+| **MuSiQue** | query alone | `+11.3% [+6.2, +15.9]` | `+1.5% [+0.0, +3.0]` | — | `0.654` | |
+| *(850 queries, 339 groups)* | **`+ full`** | **`+1.5% [-0.8, +3.7]`** | **`-1.2% [-2.0, -0.4]`** | **`+2.7% [+0.1, +5.1]`** | **`0.657`** | **`neither is clearly predicted`** |
+| | `+ no_obs` | `-1.2% [-3.0, +0.4]` | `-0.8% [-1.5, -0.1]` | `-0.4% [-2.4, +1.5]` | `0.638` | |
+| | `+ uncertainty` | `+0.4% [-0.9, +1.8]` | `-0.4% [-1.0, +0.1]` | `+0.9% [-0.5, +2.2]` | `0.654` | |
+| | `+ query_plus_flags` | `+0.0% [-0.0, +0.0]` | `+0.0% [-0.0, +0.0]` | `+0.0% [-0.0, +0.0]` | `0.654` | |
+
+### Side variants (`+ full` row)
+
+| Variant | WorkBench *whether* / *which* (Reading) | MuSiQue *whether* / *which* (Reading) |
+|---|---|---|
+| `--predictor router` (`hashing`) | `+12.2% [+6.9, +18.1]` / `-3.3% [-7.6, +0.6]` (**`whether, not which`**) | `-2.0% [-5.5, +1.2]` / `-25.3% [-30.2, -21.4]` (**`neither is clearly predicted`**) |
+| `--embedder sentence` (`ridge`) | `+17.0% [+10.3, +23.7]` / `+1.3% [-1.3, +3.8]` (**`whether, not which`**) | `-0.0% [-2.5, +2.3]` / `-0.3% [-0.9, +0.5]` (**`neither is clearly predicted`**) |
+
+### Takeaway
+
+Per the pre-specified rule above, we **do not** claim *"whether, not which"* holds in general across both benchmarks:
+
+- **WorkBench** cleanly gives **`whether, not which`** across all three variants (step 1 adds `12.2%–17.0%` of real
+  *whether* variance, lifting success AUC from `0.710 → 0.757` / `0.684 → 0.761`, while *which* stays near zero with
+  upper 90% bound `+2.8%` to `+3.8%`).
+- **MuSiQue** gives **`neither is clearly predicted`** across all three variants: observable step-1 features add no
+  clear out-of-fold lift to *whether* beyond the query (`+1.5% [-0.8, +3.7]` in primary, `-0.0%` with sentence
+  embeddings) and actively hurt *which* (`-1.2% [-2.0, -0.4]` in ridge; `-25.3% [-30.2, -21.4]` in H1's logistic router).
+  Earlier MuSiQue difficulty shifts (`assessment-2026-12-22.md`) were driven largely by oracle `step1_gold_hits`, which
+  is not observable at runtime.
