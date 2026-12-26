@@ -53,7 +53,8 @@ System message, the same for both routers (WorkBench puts the date line that its
     You assign work to AI agents. All roles use the same model. One agent has already taken the first step of
     the task below; the step itself may or may not be shown to you. Every option continues from that first
     step, and every role can see it. Every role can look things up; only whoever finishes the task can change
-    anything. Choose who should finish the task.
+    anything. Choose who should finish the task. Judge only how likely each option is to give a correct
+    result, not its speed or cost.
     1. The agent continues and finishes the task directly, with no other agents.
     2. Three copies of the agent continue separately, and the most common result is kept.
     3. A planner writes a plan for the remaining work, and the agent carries it out.
@@ -76,12 +77,13 @@ User message. Only the router with step 1 gets the middle part:
     Tool call: {tool name}({arguments})
     Tool result: {result}
 
-    Which option is most likely to complete this task correctly? Answer with one number, 1 to 8.
+    Which option is most likely to complete this task correctly? Answer with a single digit
+    from 1 to 8 and nothing else.
 
 In "write first, then choose" (below), the last line is instead:
 
-    Which option is most likely to complete this task correctly? Explain in at most three sentences. Then end
-    with one line of the form "Answer: <number>", with a number from 1 to 8.
+    Which option is most likely to complete this task correctly? Explain in at most three sentences. Then,
+    on its own final line, write only "Answer: <number>", with a number from 1 to 8.
 
 - The options say what each candidate does. They say nothing about its accuracy or cost.
 - They are numbered, because the model could start a sentence with "A planner" and seem to have picked option A.
@@ -96,6 +98,26 @@ model may write five tokens, to see whether it stops after the number. The promp
 - at least 95% of the "write first" replies end in a valid answer line.
 
 The wording may be changed at most twice. If it still fails, we stop and decide again.
+
+**First change, 2026-12-25,** after 640 dev calls with the first wording (hash `76cb68a031d82294`) and without looking at accuracy.
+It failed two checks: 7 or 8 was missing from the likely tokens in 15.8% of the WorkBench calls, and "write first" ended in a valid
+answer line in only 64.5% (MuSiQue) and 50.8% (WorkBench) of the replies, always because the answer was not on a line of its own.
+
+- Both questions now ask for their format more strictly.
+- The system message now ends with "Judge only how likely each option is to give a correct result, not its speed or cost."
+  This changes what the model weighs, not only the format, and we added it after seeing its choices and explanations. Without
+  step 1 its one-token answer was option 1 for every dev query, and 137 of its 160 explanations spoke of overhead,
+  efficiency, cost or delay, although the question is about correctness. A null would then only have shown that it prefers cheap options.
+
+**A change in how written answers are read, 2026-12-25,** after 640 dev calls with the second wording (hash `c99d35bd801ffb38`),
+again without looking at accuracy and before any evaluation query was sent. That wording passed every check except the last:
+85.0% (MuSiQue) and 89.2% (WorkBench) of the "write first" replies ended in a valid answer line. The other 43 also ended
+in "Answer: <number>", but straight after the last sentence. Counting them as `alone` would misread a clear answer, so an
+"Answer: <number>" that ends the reply now counts there too. All 640 written replies of the two rounds can then be read, and
+the second wording is kept. This changes a rule, not the wording, and does not touch the one-token scores, which decide.
+
+The sentence about speed and cost worked only in part. Explanations that spoke of overhead, efficiency, cost or delay went from
+215 to 186 of 320, and stayed at 79 of 100 on MuSiQue without step 1.
 
 ## Tokens
 
@@ -165,8 +187,8 @@ In no case do we write that a language model cannot use step 1: this is one 4B m
 - **The model's first choice, without training:** the number with the highest score, from the same calls.
 - **Write first, then choose:** the model explains in up to three sentences and then answers, with no training. This is closest to
   how people build such routers. One reply per query at temperature 0, with no presence penalty, because a penalty would
-  count against repeating the option it has just argued for. `max_tokens` is 256, as a guard. Only the last line of the
-  form "Answer: <number>" counts. A reply without one counts as `alone`, and we report how many there were.
+  count against repeating the option it has just argued for. `max_tokens` is 256, as a guard. What counts is an
+  "Answer: <number>" that ends the reply, or else the last line of that form. A reply without either counts as `alone`, and we report how many there were.
 - For the two untrained routers above, B* is not enforced, so step 1 could seem to help only by moving the model towards teams that
   are better on average. We therefore also report **skill**: accuracy minus what the same mix of candidates would give if
   dealt out to queries at random. A gain in accuracy without a gain in skill does not count as using step 1. Its interval comes from the
@@ -202,22 +224,19 @@ Order: commit these rules; build and test; dev queries; commit the final prompt;
 
 ## Run it
 
-The pod needs only the saved first steps. Put them where `run.sh` fetches earlier results from, from the Mac:
+From the Mac. The script uploads the saved first steps, rents the pod, installs everything and starts the calls. Dev
+queries first; the pod stops itself afterwards:
 
-    for f in pilot-4b-1/pilot_4b/{musique,workbench} h1-musique-1/h1/musique h1-workbench-1/h1/workbench; do
-      rclone --config ~/.config/rclone/efv.conf copyto results/$f.step1.jsonl gdrive:efv/llm-router-1/$f.step1.jsonl
-    done
+    bash scripts/gpu/launch_llm_router.sh dev --dry-run     # checks only, no pod is created
+    bash scripts/gpu/launch_llm_router.sh dev
 
-On the pod, dev queries first:
+When the checks pass, put the printed hash into both `configs/llm_router_*.yaml`, commit and push. Then the 4B's
+evaluation queries, the 9B's dev check and, if it passes, the 9B's evaluation queries (`eval` refuses to start before
+that commit). The pod deletes itself once the results are uploaded:
 
-    FV_REMOTE=gdrive:efv/llm-router-1 bash scripts/gpu/run.sh bash scripts/serve_and_smoke.sh llm_router 4b dev
+    bash scripts/gpu/launch_llm_router.sh eval --pod ID     # without --pod: on a new pod
 
-When the checks pass, put the printed hash into both `configs/llm_router_*.yaml`, commit and push. Then the 9B's dev
-check and the evaluation queries (`eval` refuses to start before that commit):
-
-    FV_REMOTE=gdrive:efv/llm-router-1 bash scripts/gpu/run.sh bash -c '
-      bash scripts/serve_and_smoke.sh llm_router 4b eval
-      bash scripts/serve_and_smoke.sh llm_router 9b dev && bash scripts/serve_and_smoke.sh llm_router 9b eval'
+The script prints the commands that follow the run and fetch the results into `results/llm_router_*`.
 
 On the Mac, for `4b` and then `9b`, the control before the analysis:
 

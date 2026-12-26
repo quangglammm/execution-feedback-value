@@ -10,7 +10,7 @@ model:
   concurrency: 64
 
 # Set to the hash that the dev stage prints once its checks pass, and commit it. Until then --stage eval refuses to run.
-prompt_hash: null
+prompt_hash: "c99d35bd801ffb38"
 
 write_first: true                # also ask for a short explanation that ends in a number
 write_max_tokens: 256            # a runaway guard for those replies
